@@ -1,5 +1,7 @@
-# собранные архивы расширений (пересобираются ./testbor-inspector/build.sh)
-testbor-inspector/dist/
+# готовые сборки лежат в testbor-inspector/builds/ и хранятся в git
+
+# локальная распакованная копия репозитория из ZIP
+firefox-mouse-watcher/
 
 # распакованные для отладки копии, если появятся рядом
 *.xpi

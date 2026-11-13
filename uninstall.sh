@@ -10,7 +10,7 @@ NATIVE_HOST_NAME="com.local.native_tab_switcher"
 NATIVE_HOST_DEST="$HOME/.mozilla/native-messaging-hosts/$NATIVE_HOST_NAME.json"
 
 echo "======================================"
-echo " Firefox Mouse Watcher — uninstaller"
+echo " TestBor — удаление окружения"
 echo "======================================"
 echo
 

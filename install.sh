@@ -15,7 +15,7 @@ NATIVE_HOST_DIR="$HOME_DIR/.mozilla/native-messaging-hosts"
 NATIVE_HOST_MANIFEST="$NATIVE_HOST_DIR/$NATIVE_HOST_NAME.json"
 
 echo "======================================"
-echo " Firefox Mouse Watcher — installer"
+echo " TestBor — установка окружения"
 echo "======================================"
 echo
 echo "Project: $PROJECT_DIR"
@@ -34,12 +34,9 @@ required_files=(
     "$PROJECT_DIR/watcher/start-watcher.sh"
     "$PROJECT_DIR/watcher/stop-watcher.sh"
 
-    "$PROJECT_DIR/firefox/extension/manifest.json"
-    "$PROJECT_DIR/firefox/extension/background.js"
-
-    "$PROJECT_DIR/firefox/native-host/nm_host.py"
-    "$PROJECT_DIR/firefox/native-host/test_host.py"
-    "$PROJECT_DIR/firefox/native-host/native-host-manifest.json"
+    "$PROJECT_DIR/native-host/nm_host.py"
+    "$PROJECT_DIR/native-host/test_host.py"
+    "$PROJECT_DIR/native-host/native-host-manifest.json"
 )
 
 echo "[1/7] Checking project files..."
@@ -96,7 +93,7 @@ cp "$PROJECT_DIR/watcher/start-watcher.sh" \
 cp "$PROJECT_DIR/watcher/stop-watcher.sh" \
    "$WATCHER_DEST/stop-watcher.sh"
 
-cp "$PROJECT_DIR/firefox/native-host/nm_host.py" \
+cp "$PROJECT_DIR/native-host/nm_host.py" \
    "$NATIVE_HOST_DEST_DIR/nm_host.py"
 
 chmod +x \
@@ -134,7 +131,7 @@ echo "[5/7] Installing Firefox Native Messaging host..."
 
 mkdir -p "$NATIVE_HOST_DIR"
 
-python3 - "$PROJECT_DIR/firefox/native-host/native-host-manifest.json" \
+python3 - "$PROJECT_DIR/native-host/native-host-manifest.json" \
          "$NATIVE_HOST_MANIFEST" \
          "$NATIVE_HOST_DEST_DIR/nm_host.py" <<'PY'
 import json
@@ -225,10 +222,9 @@ echo
 echo "Firefox extension:"
 echo "  about:debugging#/runtime/this-firefox"
 echo
-echo "Load TestBor Inspector (Native Tab Switcher встроен,"
-echo "включается переключателем в попапе):"
-echo "  $PROJECT_DIR/testbor-inspector/build.sh firefox"
-echo "  → $PROJECT_DIR/testbor-inspector/dist/testbor-inspector-firefox-v*.zip"
+echo "Load Temporary Add-on → TestBor Inspector:"
+echo "  $(ls "$PROJECT_DIR"/testbor-inspector/builds/testbor-inspector-firefox-v*.zip 2>/dev/null | head -1)"
+echo "Then turn on the \"Tabs\" switch in its popup."
 echo
 echo "GNOME extension:"
 echo "  $GNOME_UUID"

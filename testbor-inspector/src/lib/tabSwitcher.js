@@ -1,6 +1,6 @@
 // lib/tabSwitcher.js
 //
-// Native Tab Switcher (бывшее отдельное расширение firefox/extension).
+// Переключатель вкладок «Tabs» (раньше — отдельное расширение Native Tab Switcher POC).
 //
 // Получает команды от Python (watcher → nm_host.py) через Native Messaging:
 //
