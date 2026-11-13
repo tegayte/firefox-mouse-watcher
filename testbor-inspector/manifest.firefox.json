@@ -1,0 +1,87 @@
+{
+  "manifest_version": 3,
+  "name": "TestBor Inspector",
+  "version": "0.8.0",
+  "description": "Исследование TestBor и копирование заданий. В TestBor ничего не отправляет и никуда не передаёт данные.",
+
+  "icons": {
+    "16": "icons/testbor.png",
+    "32": "icons/testbor.png",
+    "48": "icons/testbor.png",
+    "128": "icons/testbor.png"
+  },
+
+  "permissions": [
+    "webRequest",
+    "webNavigation",
+    "storage",
+    "unlimitedStorage",
+    "downloads",
+    "tabs",
+    "activeTab",
+    "scripting"
+  ],
+
+  "host_permissions": [
+    "https://testbor-217.vercel.app/*",
+    "https://*.testbor.com/*"
+  ],
+
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "type": "module"
+  },
+
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "TestBor Inspector",
+    "default_icon": {
+      "16": "icons/testbor.png",
+      "32": "icons/testbor.png"
+    }
+  },
+
+  "content_scripts": [
+    {
+      "matches": [
+        "https://testbor-217.vercel.app/*",
+        "https://*.testbor.com/*"
+      ],
+      "js": [
+        "content/content-main-world.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://testbor-217.vercel.app/*",
+        "https://*.testbor.com/*"
+      ],
+      "js": [
+        "content/content-isolated.js",
+        "content/content-assist.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "testbor-inspector@testbor.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  }
+}

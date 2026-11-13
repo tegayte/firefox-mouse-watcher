@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>TestBor Inspector</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="top">
+    <h1>TestBor Inspector</h1>
+    <div id="tabInfo">
+      <span id="currentTab">—</span>
+      <span id="currentUrl" hidden></span>
+    </div>
+  </header>
+
+  <div id="hookWarning" class="hook-warning" hidden></div>
+
+  <section id="taskSection" class="card">
+    <div class="card-head">
+      <span id="taskTitle" class="task-title">Задание: откройте страницу задания</span>
+      <button id="btnExportTask" class="icon-btn" title="Перечитать пойманные данные задания">⟳</button>
+    </div>
+    <div id="taskError" class="task-error" hidden></div>
+    <div id="taskResult" hidden>
+      <ul id="taskChecklist" class="chips"></ul>
+      <ul id="taskWarnings"></ul>
+    </div>
+    <button id="btnCopyJson" class="btn btn-copy" disabled>Копировать задание</button>
+    <div class="seg" role="group" aria-label="Формат копии">
+      <button id="fmtCode" class="seg-btn active" title="HTML полей и JSON ответа и параметров, как хранит TestBor">Код (HTML / JSON)</button>
+      <button id="fmtText" class="seg-btn" title="Читаемый текст: формулы ⟦…⟧, картинки маркерами">Текст</button>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="optPreview"> + превью</label>
+      <label><input type="checkbox" id="optTheory"> + теория</label>
+      <label title="Ссылки на картинки и аудио заменяются на [фото] и [аудио]"><input type="checkbox" id="optPhotos"> ссылки → [фото]</label>
+    </div>
+    <div id="taskActionStatus"></div>
+  </section>
+
+  <details id="recordingSection" class="card">
+    <summary><span class="section-title">Запись сессии (дамп)</span> <span id="recBadge"></span></summary>
+    <div id="status">
+      <div id="statusLabel">Not recording</div>
+      <div id="duration"></div>
+    </div>
+    <div id="counts">
+      <div>Requests: <span id="countRequests">0</span></div>
+      <div>Actions: <span id="countActions">0</span></div>
+      <div>Pages: <span id="countPages">0</span></div>
+    </div>
+    <div class="btn-row">
+      <button id="btnStart" class="btn btn-record">🔴 START</button>
+      <button id="btnStop" class="btn" disabled>STOP</button>
+    </div>
+    <div class="btn-row">
+      <button id="btnExport" class="btn">EXPORT</button>
+      <button id="btnClear" class="btn btn-danger">CLEAR</button>
+    </div>
+    <div id="exportStatus"></div>
+  </details>
+
+  <details id="debugSection" class="card">
+    <summary><span class="section-title">Для отладки</span></summary>
+    <button id="btnDump" class="btn" title="Копирует структуру открытого окна «Параметры шаблона» без введённых значений">Скопировать структуру окна параметров</button>
+    <div id="dumpStatus"></div>
+  </details>
+
+  <script src="../lib/jszip.min.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

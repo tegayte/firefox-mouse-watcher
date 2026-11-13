@@ -1,0 +1,384 @@
+// background.js (service worker, type: module)
+//
+// Отвечает за:
+//  - подписку на chrome.webRequest (метаданные всех запросов — но НЕ тело ответа,
+//    Chrome такого не даёт ни в каком manifest version, это принципиальное
+//    ограничение платформы, не наше);
+//  - приём сообщений от content-скриптов (тела fetch/XHR, действия пользователя,
+//    DOM-снэпшоты, storage-снэпшоты, детект фреймворков);
+//  - персистентность в chrome.storage.local (service worker может быть выгружен
+//    в любой момент простоя — поэтому не держим единственный источник правды
+//    только в памяти);
+//  - навигацию (chrome.webNavigation) — триггерим у контент-скрипта повторный
+//    DOM/storage снэпшот после существенных переходов;
+//  - экспорт: собираем всё и отдаём popup.js (он же архивирует и качает файл).
+
+import { redactHeaders, redactBodyText, stripBlobs } from "./lib/redact.js";
+import { buildArchitectureReport } from "./lib/report.js";
+import { extractTask, isTaskRelevantEntry, TaskExportError, downloadFileName } from "./lib/taskExtractor.js";
+import { compactTask, codeTask } from "./lib/compact.js";
+
+const STORAGE_KEY = "testbor_inspector_state_v1";
+
+const EMPTY_STATE = () => ({
+  recording: false,
+  sessionId: null,
+  startedAt: null,
+  stoppedAt: null,
+  webRequestLog: [],   // метаданные всех сетевых запросов (webRequest API)
+  pageHookLog: [],     // fetch/XHR с телами (из content-main-world.js)
+  actions: [],         // клики/инпуты/навигация
+  pages: [],           // DOM-снэпшоты
+  storageSnapshots: [],// localStorage/sessionStorage/IndexedDB метаданные
+  scripts: [],         // обнаруженные <script>/<link>, детект фреймворков
+  notes: []            // "это не удалось получить, потому что..."
+});
+
+let state = EMPTY_STATE();
+let persistTimer = null;
+
+function schedulePersist() {
+  if (persistTimer) return;
+  persistTimer = setTimeout(async () => {
+    persistTimer = null;
+    try {
+      await chrome.storage.local.set({ [STORAGE_KEY]: state });
+    } catch (e) {
+      state.notes.push(`Не удалось сохранить состояние в storage.local: ${e}`);
+    }
+  }, 300);
+}
+
+async function hydrateFromStorage() {
+  try {
+    const got = await chrome.storage.local.get(STORAGE_KEY);
+    if (got && got[STORAGE_KEY]) {
+      state = got[STORAGE_KEY];
+    }
+  } catch (e) {
+    // первый запуск / нет данных — это нормально
+  }
+}
+hydrateFromStorage();
+
+// ---------- Export Task: небольшой буфер ответов с данными задания ----------
+// Кнопка Export Task должна работать и без START RECORDING. Поэтому из тех же
+// сообщений PAGE_NETWORK_ENTRY (тот же перехват, второй не создаётся) держим
+// последние GraphQL-ответы getQuestion/getTopic/renderTemplate и теории
+// задания (getRemember/getExample). Хранится в chrome.storage.session:
+// только в памяти браузера, очищается при его закрытии и по CLEAR.
+
+const TASK_BUFFER_KEY = "testbor_task_buffer_v1";
+const TASK_BUFFER_MAX = 20;
+// chrome.storage.session — 10 МБ на расширение (QUOTA_BYTES). Буфер держим в 80 % квоты, по размеру,
+// а не только по числу записей: getQuestion с картинками GeoGebra бывает до нескольких МБ, и 20 таких
+// записей не поместятся — set() упадёт, а после выгрузки service worker буфер пропадёт целиком.
+// Самая новая запись остаётся всегда (её размер ограничен TASK_BODY_MAX_CHARS в content-main-world.js).
+const SESSION_QUOTA_BYTES = (chrome.storage.session && chrome.storage.session.QUOTA_BYTES) || 10485760;
+export const TASK_BUFFER_BUDGET_BYTES = Math.floor(SESSION_QUOTA_BYTES * 0.8);
+let taskBuffer = [];
+const sessionStore = chrome.storage.session || null;
+
+const taskBufferReady = (async () => {
+  if (!sessionStore) return;
+  try {
+    const got = await sessionStore.get(TASK_BUFFER_KEY);
+    if (got && Array.isArray(got[TASK_BUFFER_KEY])) taskBuffer = got[TASK_BUFFER_KEY];
+  } catch (e) {
+    /* нет данных — нормально */
+  }
+})();
+
+const encoder = new TextEncoder();
+const entrySizes = new WeakMap();
+/** Байты записи так, как их считает chrome.storage (JSON в UTF-8). */
+export function entryBytes(e) {
+  let n = entrySizes.get(e);
+  if (n === undefined) {
+    n = encoder.encode(JSON.stringify(e)).length;
+    entrySizes.set(e, n);
+  }
+  return n;
+}
+
+/** Старые записи уходят первыми; последняя остаётся всегда. */
+export function trimTaskBuffer(buf, budget = TASK_BUFFER_BUDGET_BYTES, max = TASK_BUFFER_MAX) {
+  let out = buf.length > max ? buf.slice(-max) : buf.slice();
+  let total = out.reduce((s, e) => s + entryBytes(e), 0);
+  while (out.length > 1 && total > budget) total -= entryBytes(out.shift());
+  return out;
+}
+
+async function persistTaskBuffer() {
+  if (!sessionStore) return;
+  try {
+    await sessionStore.set({ [TASK_BUFFER_KEY]: taskBuffer });
+  } catch (e) {
+    // квота всё же превышена (например, другая оценка размера): оставляем только последнюю запись
+    taskBuffer = taskBuffer.slice(-1);
+    try {
+      await sessionStore.set({ [TASK_BUFFER_KEY]: taskBuffer });
+    } catch (e2) {
+      console.warn("[TestBor Inspector] task buffer not persisted:", e2);
+    }
+  }
+}
+
+function rememberForTaskExport(entry, sender) {
+  if (!isTaskRelevantEntry(entry)) return;
+  taskBuffer.push({ ...entry, tabId: sender && sender.tab ? sender.tab.id : null });
+  taskBuffer = trimTaskBuffer(taskBuffer);
+  persistTaskBuffer();
+}
+
+async function exportTask(tab) {
+  await taskBufferReady;
+  const seen = new Set();
+  const records = [];
+  for (const e of [...taskBuffer, ...state.pageHookLog.filter(isTaskRelevantEntry)]) {
+    const key = `${e.startTime}|${e.url}|${(e.responseBody || "").length}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    records.push(e);
+  }
+  try {
+    const manifest = chrome.runtime.getManifest();
+    const { task, summary } = extractTask(records, tab, { exporter: `${manifest.name} ${manifest.version}` });
+    return { ok: true, task, summary, fileName: downloadFileName(task) };
+  } catch (e) {
+    const err = e instanceof TaskExportError ? e : new TaskExportError("EXTRACTION_FAILED", String(e), e);
+    console.error("[TestBor Inspector] Export Task:", err.code, err.detail || "", err.cause || "");
+    return { ok: false, code: err.code, message: err.message, detail: err.detail };
+  }
+}
+
+function updateBadge() {
+  const text = state.recording ? String(state.webRequestLog.length + state.pageHookLog.length) : "";
+  chrome.action.setBadgeText({ text: text.length > 4 ? "9999+" : text });
+  chrome.action.setBadgeBackgroundColor({ color: state.recording ? "#d33" : "#888" });
+}
+
+// ---------- webRequest: наблюдение (никакого blocking/изменения) ----------
+
+const requestMeta = new Map(); // requestId -> partial entry, собираем по кусочкам
+
+// "extraHeaders" есть только в Chrome (без него Chrome скрывает часть заголовков). Firefox такого
+// значения не знает и бросает исключение прямо в addListener — фоновый скрипт падал бы целиком.
+function withExtraHeaders(spec, optionsEnum) {
+  const known = optionsEnum ? Object.values(optionsEnum) : [];
+  return known.includes("extraHeaders") ? [...spec, "extraHeaders"] : spec;
+}
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (!state.recording) return;
+    let bodyPreview = null;
+    if (details.requestBody) {
+      if (details.requestBody.raw) {
+        try {
+          const decoder = new TextDecoder("utf-8");
+          bodyPreview = details.requestBody.raw
+            .map((chunk) => (chunk.bytes ? decoder.decode(chunk.bytes) : ""))
+            .join("");
+        } catch (e) {
+          bodyPreview = "[не удалось декодировать raw body]";
+        }
+      } else if (details.requestBody.formData) {
+        bodyPreview = JSON.stringify(details.requestBody.formData);
+      }
+    }
+    requestMeta.set(details.requestId, {
+      requestId: details.requestId,
+      tabId: details.tabId,
+      frameId: details.frameId,
+      url: details.url,
+      method: details.method,
+      resourceType: details.type,
+      initiator: details.initiator || null,
+      timestampStart: details.timeStamp,
+      requestBody: bodyPreview ? redactBodyText(stripBlobs(bodyPreview)).slice(0, 200000) : null
+    });
+  },
+  { urls: ["https://testbor-217.vercel.app/*", "https://*.testbor.com/*"] },
+  ["requestBody"]
+);
+
+chrome.webRequest.onSendHeaders.addListener(
+  (details) => {
+    if (!state.recording) return;
+    const meta = requestMeta.get(details.requestId);
+    if (meta) {
+      const headersObj = {};
+      (details.requestHeaders || []).forEach((h) => (headersObj[h.name] = h.value));
+      meta.requestHeaders = redactHeaders(headersObj);
+    }
+  },
+  { urls: ["https://testbor-217.vercel.app/*", "https://*.testbor.com/*"] },
+  withExtraHeaders(["requestHeaders"], chrome.webRequest.OnSendHeadersOptions)
+);
+
+function finalizeRequest(details, extra) {
+  const meta = requestMeta.get(details.requestId);
+  if (!meta) return;
+  requestMeta.delete(details.requestId);
+  const headersObj = {};
+  (details.responseHeaders || []).forEach((h) => (headersObj[h.name] = h.value));
+  const entry = {
+    ...meta,
+    status: details.statusCode || null,
+    statusLine: details.statusLine || null,
+    responseHeaders: redactHeaders(headersObj),
+    responseBody: null, // webRequest принципиально не даёт тело ответа
+    timestampEnd: details.timeStamp,
+    ...extra
+  };
+  state.webRequestLog.push(entry);
+  updateBadge();
+  schedulePersist();
+}
+
+chrome.webRequest.onCompleted.addListener(
+  (details) => {
+    if (!state.recording) return;
+    finalizeRequest(details, {});
+  },
+  { urls: ["https://testbor-217.vercel.app/*", "https://*.testbor.com/*"] },
+  withExtraHeaders(["responseHeaders"], chrome.webRequest.OnCompletedOptions)
+);
+
+chrome.webRequest.onErrorOccurred.addListener(
+  (details) => {
+    if (!state.recording) return;
+    finalizeRequest(details, { error: details.error });
+  },
+  { urls: ["https://testbor-217.vercel.app/*", "https://*.testbor.com/*"] }
+);
+
+// ---------- Навигация: просим контент-скрипт обновить снэпшоты ----------
+
+function pingContentForSnapshot(tabId, reason) {
+  if (!state.recording || tabId < 0) return;
+  chrome.tabs
+    .sendMessage(tabId, { __testborInspector: true, cmd: "REQUEST_SNAPSHOT", reason })
+    .catch(() => {
+      /* контент-скрипт может быть ещё не готов — не критично */
+    });
+}
+
+chrome.webNavigation.onCommitted.addListener((d) => pingContentForSnapshot(d.tabId, "navigation:" + d.transitionType));
+chrome.webNavigation.onHistoryStateUpdated.addListener((d) => pingContentForSnapshot(d.tabId, "spa-navigation"));
+
+// ---------- Сообщения от content-скриптов и popup ----------
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.__testborInspector) return;
+
+  switch (msg.cmd) {
+    case "START_RECORDING": {
+      state = EMPTY_STATE();
+      state.recording = true;
+      state.sessionId = `sess_${Date.now()}`;
+      state.startedAt = Date.now();
+      updateBadge();
+      schedulePersist();
+      sendResponse({ ok: true, sessionId: state.sessionId });
+      break;
+    }
+    case "STOP_RECORDING": {
+      state.recording = false;
+      state.stoppedAt = Date.now();
+      updateBadge();
+      schedulePersist();
+      sendResponse({ ok: true });
+      break;
+    }
+    case "CLEAR": {
+      state = EMPTY_STATE();
+      taskBuffer = [];
+      if (sessionStore) sessionStore.remove(TASK_BUFFER_KEY).catch(() => {});
+      updateBadge();
+      chrome.storage.local.remove(STORAGE_KEY);
+      sendResponse({ ok: true });
+      break;
+    }
+    case "GET_STATUS": {
+      sendResponse({
+        recording: state.recording,
+        startedAt: state.startedAt,
+        counts: {
+          requests: state.webRequestLog.length + state.pageHookLog.length,
+          actions: state.actions.length,
+          pages: state.pages.length
+        }
+      });
+      break;
+    }
+    case "PAGE_NETWORK_ENTRY": {
+      rememberForTaskExport(msg.entry, sender);
+      if (state.recording) {
+        state.pageHookLog.push(msg.entry);
+        updateBadge();
+        schedulePersist();
+      }
+      sendResponse({ ok: true });
+      break;
+    }
+    case "PAGE_ACTION": {
+      if (state.recording) {
+        state.actions.push(msg.entry);
+        schedulePersist();
+      }
+      sendResponse({ ok: true });
+      break;
+    }
+    case "PAGE_SNAPSHOT": {
+      if (state.recording) {
+        state.pages.push(msg.entry);
+        schedulePersist();
+      }
+      sendResponse({ ok: true });
+      break;
+    }
+    case "STORAGE_SNAPSHOT": {
+      if (state.recording) {
+        state.storageSnapshots.push(msg.entry);
+        schedulePersist();
+      }
+      sendResponse({ ok: true });
+      break;
+    }
+    case "SCRIPTS_INFO": {
+      if (state.recording) {
+        state.scripts.push(msg.entry);
+        schedulePersist();
+      }
+      sendResponse({ ok: true });
+      break;
+    }
+    case "EXPORT_TASK": {
+      exportTask(msg.tab || null).then(sendResponse);
+      return true; // ответ асинхронный
+    }
+    case "COMPACT_TASK": {
+      // компактная копия задания для ИИ (lib/compact.js); задание присылает popup, состояния здесь не нужно
+      try {
+        const o = msg.opts || {};
+        sendResponse({ ok: true, text: o.format === "text" ? compactTask(msg.task, o) : codeTask(msg.task, o) });
+      } catch (e) {
+        console.error("[TestBor Inspector] compact:", e);
+        sendResponse({ ok: false, message: "Не удалось собрать компактную копию." });
+      }
+      break;
+    }
+    case "EXPORT_REQUEST": {
+      const report = buildArchitectureReport(state);
+      sendResponse({ ok: true, data: state, report });
+      break;
+    }
+    default:
+      break;
+  }
+  // Для синхронных sendResponse выше return не нужен, но раз ветки есть — вернём true
+  // на случай, если понадобится сделать что-то из них асинхронным в будущем.
+  return true;
+});

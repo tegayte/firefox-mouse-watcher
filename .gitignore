@@ -1,0 +1,9 @@
+# собранные архивы расширений (пересобираются ./testbor-inspector/build.sh)
+testbor-inspector/dist/
+
+# распакованные для отладки копии, если появятся рядом
+*.xpi
+
+# python
+__pycache__/
+*.pyc
