@@ -39,6 +39,17 @@
     <div id="taskActionStatus"></div>
   </section>
 
+  <section id="tabSwitcherSection" class="card" hidden>
+    <label class="switch-row" title="Переключение вкладок по команде watcher.py через Native Messaging (nm_host.py)">
+      <span class="switch-text">
+        <span class="task-title">Tabs</span>
+        <span id="tabSwitcherState" class="switch-state">выключен</span>
+      </span>
+      <input type="checkbox" id="tabSwitcherToggle" class="switch">
+    </label>
+    <div id="tabSwitcherError" class="task-error" hidden></div>
+  </section>
+
   <details id="recordingSection" class="card">
     <summary><span class="section-title">Запись сессии (дамп)</span> <span id="recBadge"></span></summary>
     <div id="status">

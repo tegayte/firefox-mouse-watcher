@@ -1,3 +1,9 @@
+> **Внимание.** Функционал этого расширения теперь встроен в TestBor Inspector
+> (`testbor-inspector/src/lib/tabSwitcher.js`) и включается переключателем в
+> его попапе. ID объединённого расширения — `testbor-inspector@testbor.local`,
+> он добавлен в `allowed_extensions`. Папка `extension/` оставлена как
+> исходный POC.
+
 # Firefox Native Messaging POC — переключение вкладок
 
 Минимальный, проверяемый POC канала связи:

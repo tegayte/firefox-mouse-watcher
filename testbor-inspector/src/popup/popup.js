@@ -379,3 +379,55 @@ document.getElementById("btnDump").addEventListener("click", async () => {
     st.textContent = "Нет связи со страницей. Обновите страницу (F5) и повторите.";
   }
 });
+
+// ---------- Native Tab Switcher: переключатель вкл/выкл ----------
+
+const tabSw = {
+  section: document.getElementById("tabSwitcherSection"),
+  toggle: document.getElementById("tabSwitcherToggle"),
+  state: document.getElementById("tabSwitcherState"),
+  error: document.getElementById("tabSwitcherError")
+};
+
+function renderTabSwitcher(st) {
+  if (!st || !st.supported) {
+    tabSw.section.hidden = true; // нет nativeMessaging (сборка для Chrome)
+    return;
+  }
+  tabSw.section.hidden = false;
+  tabSw.toggle.checked = !!st.enabled;
+  tabSw.state.classList.remove("on", "warn");
+  if (!st.enabled) {
+    tabSw.state.textContent = "выключен";
+  } else if (st.connected) {
+    tabSw.state.textContent = "включён · nm_host подключён";
+    tabSw.state.classList.add("on");
+  } else {
+    tabSw.state.textContent = "включён · нет связи с nm_host";
+    tabSw.state.classList.add("warn");
+  }
+  const showErr = st.enabled && st.error;
+  tabSw.error.hidden = !showErr;
+  tabSw.error.textContent = showErr ? `Native Messaging: ${st.error}. Запущен ли ./install.sh?` : "";
+}
+
+async function refreshTabSwitcher() {
+  try {
+    renderTabSwitcher(await send("TAB_SWITCHER_STATUS"));
+  } catch (e) {
+    tabSw.section.hidden = true;
+  }
+}
+
+tabSw.toggle.addEventListener("change", async () => {
+  tabSw.toggle.disabled = true;
+  try {
+    renderTabSwitcher(await send("TAB_SWITCHER_SET", { enabled: tabSw.toggle.checked }));
+  } finally {
+    tabSw.toggle.disabled = false;
+  }
+  // ошибка подключения приходит асинхронно (onDisconnect) — перепроверяем
+  setTimeout(refreshTabSwitcher, 800);
+});
+
+refreshTabSwitcher();

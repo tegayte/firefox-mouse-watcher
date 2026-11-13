@@ -88,8 +88,12 @@ cd ~/testbor
 Он проверяет зависимости (`python3`, `inotifywait`), копирует watcher и
 native host в `~/firefox-watcher/`, GNOME-расширение в
 `~/.local/share/gnome-shell/extensions/`, и регистрирует Native Messaging
-host в `~/.mozilla/native-messaging-hosts/`. Firefox-расширение после этого
-загружается через `about:debugging` из `firefox/extension/manifest.json`.
+host в `~/.mozilla/native-messaging-hosts/`.
+
+Отдельное расширение `firefox/extension` больше не нужно: Native Tab Switcher
+встроен в TestBor Inspector (Firefox-сборка) и включается/выключается
+переключателем **Native Tab Switcher** в попапе (по умолчанию выключен).
+Пока он выключен, расширение не подключается к `nm_host.py`.
 Подробности, устройство и отладка — в [`firefox/README.md`](firefox/README.md).
 
 Удаление: `./uninstall.sh`.

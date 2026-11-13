@@ -191,7 +191,7 @@ if not os.access(host_path, os.X_OK):
 
 allowed = data.get("allowed_extensions", [])
 
-if "native-tab-switcher-poc@local.test" not in allowed:
+if "testbor-inspector@testbor.local" not in allowed:
     raise SystemExit(
         "ERROR: Firefox extension ID is missing from allowed_extensions"
     )
@@ -225,8 +225,10 @@ echo
 echo "Firefox extension:"
 echo "  about:debugging#/runtime/this-firefox"
 echo
-echo "Load:"
-echo "  $PROJECT_DIR/firefox/extension/manifest.json"
+echo "Load TestBor Inspector (Native Tab Switcher встроен,"
+echo "включается переключателем в попапе):"
+echo "  $PROJECT_DIR/testbor-inspector/build.sh firefox"
+echo "  → $PROJECT_DIR/testbor-inspector/dist/testbor-inspector-firefox-v*.zip"
 echo
 echo "GNOME extension:"
 echo "  $GNOME_UUID"

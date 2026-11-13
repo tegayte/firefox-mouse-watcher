@@ -3,5 +3,8 @@
   "description": "Native messaging host for the Native Tab Switcher POC.",
   "path": "__ABSOLUTE_PATH_TO_NM_HOST__/nm_host.py",
   "type": "stdio",
-  "allowed_extensions": ["native-tab-switcher-poc@local.test"]
+  "allowed_extensions": [
+    "testbor-inspector@testbor.local",
+    "native-tab-switcher-poc@local.test"
+  ]
 }

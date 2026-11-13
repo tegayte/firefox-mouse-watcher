@@ -261,3 +261,23 @@ body { background: #fafbfc; }
 #debugSection[open] summary::after { content: "▴"; }
 #debugSection .section-title { margin: 0; }
 #dumpStatus { margin-top: 6px; font-size: 11px; color: #666; min-height: 14px; }
+
+/* ---- Native Tab Switcher: переключатель вкл/выкл ---- */
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.switch-text { display: flex; flex-direction: column; }
+.switch-state { font-size: 11px; color: #888; }
+.switch-state.on { color: #2e7d32; }
+.switch-state.warn { color: #c0392b; }
+.switch {
+  appearance: none; -webkit-appearance: none; flex: none;
+  width: 36px; height: 20px; margin: 0; border-radius: 10px;
+  background: #cfd5dc; position: relative; cursor: pointer; transition: background 0.15s;
+}
+.switch::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.25); transition: left 0.15s;
+}
+.switch:checked { background: #34a853; }
+.switch:checked::before { left: 18px; }
+.switch:disabled { opacity: 0.5; cursor: wait; }
+#tabSwitcherError { margin-top: 6px; }

@@ -17,6 +17,7 @@ import { redactHeaders, redactBodyText, stripBlobs } from "./lib/redact.js";
 import { buildArchitectureReport } from "./lib/report.js";
 import { extractTask, isTaskRelevantEntry, TaskExportError, downloadFileName } from "./lib/taskExtractor.js";
 import { compactTask, codeTask } from "./lib/compact.js";
+import { initTabSwitcher, setTabSwitcherEnabled, tabSwitcherStatus } from "./lib/tabSwitcher.js";
 
 const STORAGE_KEY = "testbor_inspector_state_v1";
 
@@ -60,6 +61,12 @@ async function hydrateFromStorage() {
   }
 }
 hydrateFromStorage();
+
+// ---------- Native Tab Switcher (переключатель в попапе) ----------
+// Слушатель onStartup будит фоновый скрипт при запуске браузера, чтобы
+// включённый переключатель сразу подключился к nm_host.py.
+chrome.runtime.onStartup.addListener(() => {});
+initTabSwitcher();
 
 // ---------- Export Task: небольшой буфер ответов с данными задания ----------
 // Кнопка Export Task должна работать и без START RECORDING. Поэтому из тех же
@@ -369,6 +376,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, message: "Не удалось собрать компактную копию." });
       }
       break;
+    }
+    case "TAB_SWITCHER_STATUS": {
+      tabSwitcherStatus().then(sendResponse);
+      return true; // ответ асинхронный
+    }
+    case "TAB_SWITCHER_SET": {
+      setTabSwitcherEnabled(!!msg.enabled).then(() => tabSwitcherStatus()).then(sendResponse);
+      return true; // ответ асинхронный
     }
     case "EXPORT_REQUEST": {
       const report = buildArchitectureReport(state);
