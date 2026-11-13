@@ -85,7 +85,13 @@ class MouseJigglerToggle extends QuickToggle {
     // ----------------------- mouse jiggle -----------------------
 
     _startJiggle() {
-        this._virtualPointer = Clutter.get_default_backend()
+        // GNOME 51 removed Clutter.get_default_backend(); the backend now
+        // comes from the stage's Clutter.Context. Keep the old call as a
+        // fallback for GNOME 50.
+        const backend = global.stage.get_context?.()?.get_backend() ??
+            Clutter.get_default_backend?.();
+
+        this._virtualPointer = backend
             .get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.POINTER);
 
