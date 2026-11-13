@@ -1,6 +1,6 @@
 # Mouse Jiggler (GNOME Shell)
 
-Переключатель **Mouse Jiggler** в быстрых настройках GNOME (GNOME Shell 50).
+Переключатель **Mouse Jiggler** в быстрых настройках GNOME (GNOME Shell 50–51).
 
 Когда включён:
 
