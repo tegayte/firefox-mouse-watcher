@@ -145,12 +145,15 @@ const taskEls = {
   optTheory: document.getElementById("optTheory"),
   optPhotos: document.getElementById("optPhotos"),
   fmtCode: document.getElementById("fmtCode"),
-  fmtText: document.getElementById("fmtText")
+  fmtText: document.getElementById("fmtText"),
+  langs: document.getElementById("langOpts"),
+  translate: document.getElementById("optTranslate")
 };
 
 // Настройки копии запоминаются между открытиями popup.
 const PREFS_KEY = "testbor_copy_prefs_v1";
-let copyFormat = "code"; // "code" — HTML/JSON, "text" — читаемый текст
+let copyFormat = "code"; // "code" — HTML ровно как в TestBor + JSON, "text" — читаемый текст
+let langsOff = []; // языки, с которых сняты галочки (новые языки задания по умолчанию включены)
 
 function applyFormatUi() {
   taskEls.fmtCode.classList.toggle("active", copyFormat === "code");
@@ -158,7 +161,7 @@ function applyFormatUi() {
 }
 function savePrefs() {
   chrome.storage.local.set({ [PREFS_KEY]: { format: copyFormat, preview: taskEls.optPreview.checked,
-    theory: taskEls.optTheory.checked, photos: taskEls.optPhotos.checked } }).catch(() => {});
+    theory: taskEls.optTheory.checked, photos: taskEls.optPhotos.checked, langsOff, translateTo: taskEls.translate.value } }).catch(() => {});
 }
 (async () => {
   try {
@@ -169,13 +172,38 @@ function savePrefs() {
       taskEls.optPreview.checked = !!p.preview;
       taskEls.optTheory.checked = !!p.theory;
       taskEls.optPhotos.checked = !!p.photos;
+      langsOff = Array.isArray(p.langsOff) ? p.langsOff : [];
+      taskEls.translate.value = p.translateTo || "";
     }
   } catch (e) { /* не критично */ }
   applyFormatUi();
 })();
 taskEls.fmtCode.addEventListener("click", () => { copyFormat = "code"; applyFormatUi(); savePrefs(); });
 taskEls.fmtText.addEventListener("click", () => { copyFormat = "text"; applyFormatUi(); savePrefs(); });
-[taskEls.optPreview, taskEls.optTheory, taskEls.optPhotos].forEach((el) => el.addEventListener("change", savePrefs));
+[taskEls.optPreview, taskEls.optTheory, taskEls.optPhotos, taskEls.translate].forEach((el) => el.addEventListener("change", savePrefs));
+// Галочки языков: строятся по языкам открытого задания (УЗ, РУ, EN, …).
+const LANG_NAMES = { UZ: "УЗ", RU: "РУ", EN: "EN" };
+function renderLangs(languages) {
+  taskEls.langs.textContent = "";
+  for (const code of languages || []) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = code;
+    box.checked = !langsOff.includes(code);
+    box.addEventListener("change", () => {
+      langsOff = langsOff.filter((x) => x !== code);
+      if (!box.checked) langsOff.push(code);
+      savePrefs();
+    });
+    label.append(box, ` ${LANG_NAMES[code] || code}`);
+    taskEls.langs.appendChild(label);
+  }
+}
+function selectedLanguages() {
+  return [...taskEls.langs.querySelectorAll("input:checked")].map((b) => b.value);
+}
+
 const COPY_LABEL = "Копировать задание"; // название кнопки — меняется здесь
 taskEls.copy.textContent = COPY_LABEL;
 
@@ -236,6 +264,7 @@ async function runExport() {
       li.textContent = w;
       taskEls.warnings.appendChild(li);
     }
+    renderLangs(s.languages);
     taskEls.result.hidden = false;
     exportedFullSize = JSON.stringify(resp.task).length;
     setJsonButtons(true);
@@ -342,10 +371,15 @@ taskEls.copy.addEventListener("click", async (ev) => {
     text = JSON.stringify(exported.task, null, 2);
     kind = "полный JSON";
   } else {
-    const resp = await send("COMPACT_TASK", {
-      task: exported.task,
+    const languages = selectedLanguages();
+    if (!languages.length) { taskEls.status.textContent = "Отметьте хотя бы один язык."; return; }
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    taskEls.status.textContent = "Собираю…";
+    const resp = await send("COPY_TASK", {
+      tab: tab ? { id: tab.id, url: tab.url, title: tab.title } : null,
       opts: { format: copyFormat, preview: taskEls.optPreview.checked, theory: taskEls.optTheory.checked,
-        photos: taskEls.optPhotos.checked }
+        photos: taskEls.optPhotos.checked, languages,
+        translateTo: copyFormat === "code" ? taskEls.translate.value : "" }
     });
     if (!resp || !resp.ok) {
       taskEls.status.textContent = (resp && resp.message) || "Не удалось собрать копию.";
@@ -360,8 +394,10 @@ taskEls.copy.addEventListener("click", async (ev) => {
   const n = (x) => x.toLocaleString("ru-RU");
   taskEls.status.textContent = kind
     ? `Скопировано (${kind}): ${n(text.length)} симв.`
-    : `Скопировано (${copyFormat === "code" ? "код" : "текст"}): ${n(text.length)} симв.`;
+    : `Скопировано (${copyFormat === "code" ? "код" : "текст"}, ${selectedLanguages().map((c) => LANG_NAMES[c] || c).join(" + ")}): ${n(text.length)} симв.`;
 });
+
+
 
 // ---------- Отладка: структура окна «Параметры шаблона» ----------
 // Нужна, если авто-вставка IF_ELSE не находит поля: скелет окна (теги, роли, подписи, БЕЗ введённых значений)

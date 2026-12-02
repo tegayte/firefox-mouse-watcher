@@ -12,6 +12,7 @@ GNOME-расширение.
 | [`native-host/`](native-host/) | Native Messaging host `nm_host.py`: мост между watcher и расширением, через который приходит команда «следующая вкладка». |
 | [`watcher/`](watcher/) | `watcher.py`: следит за скриншотами и логом Hubstaff, ведёт статистику и при новом скриншоте переключает вкладку Firefox. |
 | [`gnome-extension/`](gnome-extension/) | **Mouse Jiggler** — переключатель в быстрых настройках GNOME, который шевелит курсор и запускает/останавливает watcher. |
+| [`google-sheets/`](google-sheets/) | Apps Script для Google Таблицы: сам входит в TestBor и пишет статистику задач и Remember по классам. |
 
 ```
 .
@@ -23,6 +24,7 @@ GNOME-расширение.
 ├── native-host/                 # nm_host.py, test_host.py, шаблон манифеста хоста
 ├── watcher/                     # watcher.py, start/stop-watcher.sh
 ├── gnome-extension/             # Mouse Jiggler (GNOME Shell 50)
+├── google-sheets/               # Apps Script: статистика TestBor в Google Таблицу
 ├── install.sh                   # ставит watcher, native host и GNOME-расширение
 └── uninstall.sh                 # удаляет всё, что поставил install.sh
 ```

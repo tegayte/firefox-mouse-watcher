@@ -7,6 +7,10 @@
 //   ⟦...⟧   a formula, linearised: ⟦{{a}}+{{b}}={{c}}⟧, column arithmetic «в столбик» -> ⟦A - a=g⟧
 //   [img]   an image (URLs are returned separately)
 // Nothing is rendered or substituted: the template stays a template.
+//   [Геометрия: …]  picture of the new geometry editor: its texts and points (lib/geometry.js)
+//   [рисунок: …]    rendered SVG from a preview: the texts drawn on it
+
+import { decodeGeoMarker, decodeSvgMarker, formatScene, formatSvg } from "./geometry.js";
 
 const VOID = new Set(["br", "img", "col", "hr", "input", "meta", "link", "source", "wbr", "area", "base", "mspace", "none", "mprescripts"]);
 const BLOCK = new Set(["p", "td", "th", "li", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "br", "blockquote", "pre"]);
@@ -156,8 +160,12 @@ export function htmlToText(src) {
         continue;
       }
       if (c.name === "img") {
-        if (c.attrs.src) images.push(c.attrs.src);
-        buf.push(" [img] ");
+        const geo = decodeGeoMarker(c.attrs["data-geometry-scene"]);
+        const svg = decodeSvgMarker(c.attrs.src);
+        if (c.attrs.src && !svg && !/^\[/.test(c.attrs.src)) images.push(c.attrs.src);
+        if (geo) buf.push(` [Геометрия: ${formatScene(geo)}] `);
+        else if (svg) buf.push(` [рисунок: ${formatSvg(svg)}] `);
+        else buf.push(" [img] ");
         continue;
       }
       if (c.name === "script" || c.name === "style" || c.name === "audio" || c.name === "video") continue;

@@ -297,7 +297,15 @@ function checklist(doc) {
   items.push(langOk("uz") ? { item: "UZ", status: "ok", text: "UZ" } : { item: "UZ", status: "warn", text: "UZ отсутствует" });
   items.push(langOk("ru") ? { item: "RU", status: "ok", text: "RU" } : { item: "RU", status: "warn", text: "RU отсутствует" });
   const n = doc.template.options.length;
-  items.push({ item: "Parameters", status: "ok", text: n ? `Parameters: ${n}` : "Parameters: нет" });
+  // параметры приходят на языке вкладки редактора: у UZ/RU/EN они свои
+  const ctx = String((doc.parameters_context && doc.parameters_context.language_context) || "").slice(0, 2).toLowerCase();
+  const paramLangs = Object.keys(doc.template.options_by_language || (ctx ? { [ctx]: 1 } : {}));
+  const taskLangs = ["uz", "ru", ...Object.keys(doc.other_languages || {})].filter((l) => (l === "uz" || l === "ru" ? doc[l] : doc.other_languages[l]));
+  const noParams = n ? taskLangs.filter((l) => !paramLangs.includes(l)) : [];
+  items.push({ item: "Parameters", status: noParams.length ? "warn" : "ok",
+    text: !n ? "Parameters: нет"
+      : `Parameters: ${n} · пойманы для ${paramLangs.map((l) => l.toUpperCase()).join(", ") || "?"}` +
+        (noParams.length ? ` · нет для ${noParams.map((l) => l.toUpperCase()).join(", ")} — откройте редактор на этих вкладках (…/edit?language=UZ)` : "") });
   items.push(doc.task.is_template === false
     ? { item: "Template", status: "ok", text: "Template: задание не шаблонное" }
     : { item: "Template", status: "ok", text: `Template: ${n ? "options сохранены" : "без параметров"}` });
@@ -426,7 +434,7 @@ function extractTheoryPage(parsed, currentTab, page, now, options) {
     meta: { exported_at: now, exporter: options.exporter || "TestBor Inspector",
       page_url: currentTab ? currentTab.url ?? null : null, identified_by: "theory_page_url", warnings, checklist }
   };
-  const slim = stripBlobs(doc);
+  const slim = options.keepBlobs ? doc : stripBlobs(doc);
   return { task: slim, summary: {
     questionId: obj.id, kind: label, languages: Object.keys(versions).filter((k) => versions[k].html).map((k) => k.toUpperCase()),
     parameters: 0, choices: 0, checklist, warnings } };
@@ -562,7 +570,7 @@ export function extractTask(records, currentTab, options = {}) {
       }
     };
     doc.meta.checklist = checklist(doc);
-    const slim = stripBlobs(doc);
+    const slim = options.keepBlobs ? doc : stripBlobs(doc); // keepBlobs: «HTML 1:1», ничего не вырезаем
     return { task: slim, summary: summarize(slim) };
   } catch (e) {
     if (e instanceof TaskExportError) throw e;

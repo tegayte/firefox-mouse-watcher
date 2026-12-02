@@ -148,6 +148,16 @@
     return text.length > max ? text.slice(0, max) + "...[truncated]" : text;
   }
 
+  // Тело ответа для журнала. Ответ с данными задания сохраняется КАК ЕСТЬ (сцены нового
+  // геометрического редактора, SVG превью, base64-картинки) — из него собирается «HTML 1:1».
+  // Лёгкую версию для ИИ (тексты вместо base64) делает background: lib/geometry.js → liteBody.
+  // Только если такой ответ не помещается в TASK_BODY_MAX_CHARS, вырезаем встроенное, как раньше.
+  async function captureBody(text, url) {
+    if (typeof text !== "string") return text;
+    if (isTaskResponse(url, text) && text.length <= TASK_BODY_MAX_CHARS) return redactText(text);
+    return truncate(redactText(stripBlobs(await ggbReplace(text))), url);
+  }
+
 
   // ---- v0.2: нормализация URL и описание тел запросов ----
   function resolveUrl(input) {
@@ -250,7 +260,7 @@
       const clone = response.clone();
       const ct = clone.headers.get("content-type") || "";
       if (/json|text|graphql|xml/i.test(ct)) {
-        responseBody = truncate(redactText(stripBlobs(await ggbReplace(await clone.text()))), url);
+        responseBody = await captureBody(await clone.text(), url);
       } else {
         responseBody = `[binary, content-type=${ct}, тело не захвачено]`;
       }
@@ -302,7 +312,7 @@
       try {
         const ct = this.getResponseHeader("content-type") || "";
         if (/json|text|graphql|xml/i.test(ct)) {
-          responseBody = truncate(redactText(stripBlobs(await ggbReplace(this.responseText))), ctx.url);
+          responseBody = await captureBody(this.responseText, ctx.url);
         } else {
           responseBody = `[binary/unknown, content-type=${ct}, тело не захвачено]`;
         }

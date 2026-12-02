@@ -17,6 +17,7 @@ import { redactHeaders, redactBodyText, stripBlobs } from "./lib/redact.js";
 import { buildArchitectureReport } from "./lib/report.js";
 import { extractTask, isTaskRelevantEntry, TaskExportError, downloadFileName } from "./lib/taskExtractor.js";
 import { compactTask, codeTask } from "./lib/compact.js";
+import { liteBody } from "./lib/geometry.js";
 import { initTabSwitcher, setTabSwitcherEnabled, tabSwitcherStatus } from "./lib/tabSwitcher.js";
 
 const STORAGE_KEY = "testbor_inspector_state_v1";
@@ -138,16 +139,49 @@ function rememberForTaskExport(entry, sender) {
   persistTaskBuffer();
 }
 
-async function exportTask(tab) {
+async function taskRecords() {
   await taskBufferReady;
   const seen = new Set();
   const records = [];
   for (const e of [...taskBuffer, ...state.pageHookLog.filter(isTaskRelevantEntry)]) {
-    const key = `${e.startTime}|${e.url}|${(e.responseBody || "").length}`;
+    const key = recordKey(e);
     if (seen.has(key)) continue;
     seen.add(key);
     records.push(e);
   }
+  return records;
+}
+
+// Одна и та же запись приходит и в буфер, и в журнал записи — склеиваем. Язык запроса и тело входят
+// в ключ: сайт запрашивает параметры EN и UZ в одну миллисекунду, ответы бывают одной длины.
+function recordKey(e) {
+  const h = e.requestHeaders || {};
+  const lang = h["accept-language"] || h["Accept-Language"] || "";
+  const body = typeof e.requestBody === "string" ? e.requestBody : JSON.stringify(e.requestBody || "");
+  return `${e.startTime}|${e.url}|${lang}|${body.length}:${body.slice(0, 300)}|${(e.responseBody || "").length}`;
+}
+
+// Лёгкие версии тел ответов (тексты вместо base64 сцен, SVG и GeoGebra) — для копии «для ИИ».
+// Считаются один раз на запись: распаковка GeoGebra и разбор сцен не бесплатны.
+const liteCache = new Map();
+const ggbCache = new Map();
+async function liteRecords(records) {
+  const out = [];
+  for (const e of records) {
+    const key = recordKey(e);
+    if (!liteCache.has(key)) {
+      let body = e.responseBody;
+      try { body = await liteBody(e.responseBody, ggbCache); } catch (err) { console.warn("[TestBor Inspector] liteBody:", err); }
+      liteCache.set(key, body);
+      if (liteCache.size > 200) liteCache.delete(liteCache.keys().next().value);
+    }
+    out.push({ ...e, responseBody: liteCache.get(key) });
+  }
+  return out;
+}
+
+async function exportTask(tab) {
+  const records = await liteRecords(await taskRecords());
   try {
     const manifest = chrome.runtime.getManifest();
     const { task, summary } = extractTask(records, tab, { exporter: `${manifest.name} ${manifest.version}` });
@@ -156,6 +190,37 @@ async function exportTask(tab) {
     const err = e instanceof TaskExportError ? e : new TaskExportError("EXTRACTION_FAILED", String(e), e);
     console.error("[TestBor Inspector] Export Task:", err.code, err.detail || "", err.cause || "");
     return { ok: false, code: err.code, message: err.message, detail: err.detail };
+  }
+}
+
+// «Копировать задание». «Код (HTML / JSON)» — HTML ровно как в TestBor (сырые записи, keepBlobs:
+// сцены геометрии, SVG, base64 не вырезаны); «Текст» — из лёгкой версии (тексты вместо base64).
+async function copyTask(tab, opts) {
+  try {
+    const exact = opts.format !== "text";
+    const records = exact ? await taskRecords() : await liteRecords(await taskRecords());
+    const { task } = extractTask(records, tab, exact ? { keepBlobs: true } : {});
+    return { ok: true, text: exact ? codeTask(task, opts) : compactTask(task, opts) };
+  } catch (e) {
+    const err = e instanceof TaskExportError ? e : new TaskExportError("EXTRACTION_FAILED", String(e), e);
+    console.error("[TestBor Inspector] copy:", err.code, err.detail || "", err.cause || "");
+    return { ok: false, code: err.code, message: err.message, detail: err.detail };
+  }
+}
+
+// Адреса картинок каждого поля по языкам — чтобы «Вставить в редактор» заменял заглушки [фото] настоящими.
+async function taskImages(tab) {
+  const srcs = (html) => [...String(html || "").matchAll(/<img\b[^>]*?\bsrc\s*=\s*(["'])((?:https?:|data:)[^"']+)\1/gi)].map((m) => m[2]);
+  try {
+    const { task } = extractTask(await taskRecords(), tab, { keepBlobs: true });
+    const out = {};
+    for (const [lang, v] of [["uz", task.uz], ["ru", task.ru], ...Object.entries(task.other_languages || {})]) {
+      if (!v) continue;
+      out[lang] = { condition: srcs(v.condition_html), explanation: srcs(v.explanation_html), variants: (v.choices_html || []).map(srcs) };
+    }
+    return { ok: true, images: out };
+  } catch (e) {
+    return { ok: false, images: {} };
   }
 }
 
@@ -366,16 +431,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       exportTask(msg.tab || null).then(sendResponse);
       return true; // ответ асинхронный
     }
-    case "COMPACT_TASK": {
-      // компактная копия задания для ИИ (lib/compact.js); задание присылает popup, состояния здесь не нужно
-      try {
-        const o = msg.opts || {};
-        sendResponse({ ok: true, text: o.format === "text" ? compactTask(msg.task, o) : codeTask(msg.task, o) });
-      } catch (e) {
-        console.error("[TestBor Inspector] compact:", e);
-        sendResponse({ ok: false, message: "Не удалось собрать компактную копию." });
-      }
-      break;
+    case "TASK_IMAGES": {
+      taskImages(sender && sender.tab ? { id: sender.tab.id, url: sender.tab.url } : null).then(sendResponse);
+      return true; // ответ асинхронный
+    }
+    case "COPY_TASK": {
+      copyTask(msg.tab || null, msg.opts || {}).then(sendResponse);
+      return true; // ответ асинхронный
     }
     case "TAB_SWITCHER_STATUS": {
       tabSwitcherStatus().then(sendResponse);

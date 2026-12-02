@@ -1,5 +1,6 @@
 // lib/compact.js
 import { decodeMarker, formatTexts } from "./ggb.js";
+import { decodeGeoMarker, decodeSvgMarker, formatScene, formatSvg } from "./geometry.js";
 // Компактная копия задания для проверки ИИ: чистый текст вместо полного JSON.
 //  - UZ и RU отдельно: заявление, поля ответа ({{response}}, {{response1}} …), варианты, ключ ответа, объяснение;
 //  - формулы линеаризуются в ⟦…⟧, переменные остаются {{a}};
@@ -58,6 +59,10 @@ function convert(nodes, ctx) {
         continue;
       }
       if (name === "img") {
+        const geo = decodeGeoMarker(c.attrs["data-geometry-scene"]);
+        const svg = decodeSvgMarker(c.attrs.src);
+        if (geo) { ctx.geo++; buf += ` [Геометрия: ${formatScene(geo)}] `; continue; }
+        if (svg) { ctx.geo++; buf += ` [рисунок: ${formatSvg(svg)}] `; continue; }
         if (c.attrs["data-xml"] !== undefined || /geogebra/i.test(c.attrs.alt || "")) { ctx.ggb++; const gt = decodeMarker(c.attrs["data-xml"]); buf += gt ? ` [GeoGebra: ${formatTexts(gt)}] ` : ` ${GGB} `; }
         else { ctx.photos++; buf += ` ${c.attrs.alt ? `[фото: ${c.attrs.alt}]` : PHOTO} `; }
         continue;
@@ -120,12 +125,12 @@ function convert(nodes, ctx) {
 
 /** HTML -> {text, photos, ggb, audioExtra}. audioExtra: spoken text that is NOT in the visible text. */
 export function htmlToCompact(html) {
-  const ctx = { photos: 0, ggb: 0, audio: [] };
+  const ctx = { photos: 0, ggb: 0, geo: 0, audio: [] };
   const lines = convert(parseHtml(html || "").children, ctx);
   const text = lines.join("\n");
   const visible = norm(text);
   const audioExtra = ctx.audio.filter((a) => a && !visible.includes(norm(a).replace(/\s+([.,;:!?])/g, "$1")) && !visible.includes(norm(a)));
-  return { text, photos: ctx.photos, ggb: ctx.ggb, audioExtra };
+  return { text, photos: ctx.photos, ggb: ctx.ggb, geo: ctx.geo, audioExtra };
 }
 
 // ---- answers -----------------------------------------------------------------------------
@@ -230,6 +235,7 @@ function languageBlock(label, v, notes) {
   if (vars.length) L.push(`Переменные в тексте: ${vars.map((x) => `{{${x}}}`).join(" ")}`);
   notes.photos += cond.photos + expl.photos + choices.reduce((s, c) => s + c.photos, 0);
   notes.ggb += cond.ggb + expl.ggb + choices.reduce((s, c) => s + c.ggb, 0);
+  notes.geo += cond.geo + expl.geo + choices.reduce((s, c) => s + c.geo, 0);
   return L;
 }
 
@@ -237,61 +243,117 @@ function langLabel(l) {
   return { uz: "UZ", ru: "RU", en: "EN" }[l] || String(l).toUpperCase();
 }
 
+// ---- языки и параметры ------------------------------------------------------------------
+
+function versionOf(doc, l) {
+  return l === "uz" || l === "ru" ? doc[l] : (doc.other_languages || {})[l];
+}
+
+/** Языки, которые есть у задания (или у страницы Remember/Example), в порядке UZ, RU, остальные. */
+export function taskLanguages(doc) {
+  if (doc.theory_page) {
+    const th = doc.theory && doc.theory[doc.theory_page];
+    const v = (th && th.versions) || {};
+    return ["uz", "ru", ...Object.keys(v).filter((l) => l !== "uz" && l !== "ru")].filter((l) => v[l] && v[l].html);
+  }
+  return ["uz", "ru", ...Object.keys(doc.other_languages || {})].filter((l) => versionOf(doc, l));
+}
+
+/** opts.languages — список выбранных языков ("UZ"/"uz"); не задан — все языки задания. */
+function selectedLangs(doc, opts) {
+  const all = taskLanguages(doc);
+  if (!Array.isArray(opts.languages)) return all;
+  const want = new Set(opts.languages.map((x) => String(x).toLowerCase()));
+  return all.filter((l) => want.has(l));
+}
+
 /**
- * doc — результат extractTask (schema testbor-ai-review).
- * opts.preview — добавить превью (подставленный вариант), opts.theory — добавить Remember/Example.
+ * Параметры для языка. TestBor отдаёт templateOptions на языке открытой вкладки редактора
+ * (Accept-Language): у UZ/RU/EN бывают разные списки слов и даже разное число параметров.
+ * -> { none } | { options, unknown? } | { options, fallbackFrom } — параметры языка не пойманы,
+ *    взяты с другой вкладки (формулы и диапазоны те же, списки слов могут отличаться)
+ */
+function optionsFor(doc, lang) {
+  const tpl = doc.template || {};
+  const byLang = { ...(tpl.options_by_language || {}) };
+  const all = tpl.options || [];
+  if (!all.length && !Object.keys(byLang).length) return { none: true };
+  const ctx = String((doc.parameters_context && doc.parameters_context.language_context) || "").slice(0, 2).toLowerCase();
+  if (!Object.keys(byLang).length) byLang[ctx || "?"] = all;
+  if (byLang[lang]) return { options: byLang[lang] };
+  if (byLang["?"]) return { options: byLang["?"], unknown: true };
+  const from = byLang[ctx] ? ctx : Object.keys(byLang)[0];
+  return { options: byLang[from], fallbackFrom: from };
+}
+
+function fallbackNote(lang, from) {
+  const L = langLabel(lang), F = langLabel(from);
+  return `(Параметры ${L} не пойманы — ниже параметры с вкладки ${F}: формулы и диапазоны те же, но списки слов ` +
+    `(STRING_LIST, IF_ELSE) могут отличаться. Настоящие ${L}: откройте редактор задания на вкладке ${L} (…/edit?language=${L}) и повторите копирование.)`;
+}
+
+function previewsFor(doc, lang, opts) {
+  return opts.preview && Array.isArray(doc.preview) ? doc.preview.filter((p) => String(p.language).toLowerCase() === lang) : [];
+}
+
+function theoryFor(doc, lang, opts) {
+  const out = [];
+  if (!opts.theory || !doc.theory) return out;
+  for (const [kind, label] of [["remember", "Remember (правило)"], ["example", "Example (пример)"]]) {
+    const th = doc.theory[kind];
+    const ver = th && th.captured && th.versions && th.versions[lang];
+    if (ver && ver.html) out.push({ label, html: ver.html });
+  }
+  return out;
+}
+
+function header(doc) {
+  const t = doc.task || {};
+  const L = [doc.theory_page ? `# ${t.type} ${t.id}${t.topic ? ` · ${t.topic}` : ""}` : `# Задание ${t.id} · ${t.type || "?"}${t.level != null ? ` · уровень ${t.level}` : ""} · шаблон: ${t.is_template ? "да" : "нет"}`];
+  if (t.topic && !doc.theory_page) L.push(`Тема: ${t.topic}${t.topic_id != null ? ` (id ${t.topic_id})` : ""}`);
+  return L;
+}
+
+/**
+ * Текстовая копия. doc — результат extractTask (лёгкая версия: тексты вместо base64).
+ * Каждый выбранный язык — один полный блок: поля, параметры этого языка, превью и теория этого языка.
+ * opts: languages, preview, theory.
  */
 export function compactTask(doc, opts = {}) {
   if (doc.theory_page) opts = { ...opts, theory: true, preview: false };
-  const t = doc.task || {};
-  const L = [];
-  const notes = { photos: 0, ggb: 0 };
-  L.push(doc.theory_page ? `# ${t.type} ${t.id}${t.topic ? ` · ${t.topic}` : ""}` : `# Задание ${t.id} · ${t.type || "?"}${t.level != null ? ` · уровень ${t.level}` : ""} · шаблон: ${t.is_template ? "да" : "нет"}`);
-  if (t.topic && !doc.theory_page) L.push(`Тема: ${t.topic}${t.topic_id != null ? ` (id ${t.topic_id})` : ""}`);
-
-  if (!doc.theory_page) {
-  L.push(...languageBlock("UZ", doc.uz, notes));
-  L.push(...languageBlock("RU", doc.ru, notes));
-  }
-
-  const tpl = doc.template || {};
-  const byLang = tpl.options_by_language;
-  if (byLang && Object.keys(byLang).length > 1) {
-    for (const [lang, options] of Object.entries(byLang)) {
-      L.push(`## Параметры (язык сайта: ${langLabel(lang)})`);
-      L.push(...options.map(optionLine));
-    }
-  } else if ((tpl.options || []).length) {
-    const lang = doc.parameters_context && doc.parameters_context.language_context;
-    L.push(`## Параметры${lang ? ` (язык сайта: ${String(lang).slice(0, 2).toUpperCase()})` : ""}`);
-    L.push(...tpl.options.map(optionLine));
-  } else {
-    if (!doc.theory_page) L.push("## Параметры: нет");
-  }
-
-  if (opts.preview && Array.isArray(doc.preview) && doc.preview.length) {
-    for (const p of doc.preview) {
-      L.push(`## Превью ${langLabel(p.language)} (подставленный вариант${p.possibly_stale ? ", возможно устарел" : ""})`);
-      L.push(...languageBlock(`${langLabel(p.language)}-превью`, { ...p, status: null }, notes).slice(1));
-    }
-  }
-  if (opts.theory && doc.theory) {
-    for (const [kind, label] of [["remember", "Remember (правило)"], ["example", "Example (пример)"]]) {
-      const th = doc.theory[kind];
-      if (!th || !th.captured) continue;
-      for (const lang of ["uz", "ru"]) {
-        const ver = th.versions && th.versions[lang];
-        if (!ver || !ver.html) continue;
-        const c = htmlToCompact(ver.html);
-        if (!c.text) continue;
-        L.push(`## ${label} · ${langLabel(lang)}`);
-        L.push(c.text);
-        notes.photos += c.photos; notes.ggb += c.ggb;
+  const L = header(doc);
+  const notes = { photos: 0, ggb: 0, geo: 0 };
+  const langs = selectedLangs(doc, opts);
+  if (!langs.length) L.push("(не выбран ни один язык)");
+  for (const lang of langs) {
+    const label = langLabel(lang);
+    if (!doc.theory_page) {
+      L.push(...languageBlock(label, versionOf(doc, lang), notes));
+      const p = optionsFor(doc, lang);
+      if (p.none) L.push(`### Параметры ${label}: нет`);
+      else {
+        L.push(`### Параметры ${label}${p.unknown ? " (язык не определён)" : p.fallbackFrom ? ` (с вкладки ${langLabel(p.fallbackFrom)})` : ""}`);
+        if (p.fallbackFrom) L.push(fallbackNote(lang, p.fallbackFrom));
+        L.push(...p.options.map(optionLine));
+      }
+      for (const pr of previewsFor(doc, lang, opts)) {
+        L.push(`### Превью ${label} (подставленный вариант${pr.possibly_stale ? ", возможно устарел" : ""})`);
+        L.push(...languageBlock(`${label}-превью`, { ...pr, status: null }, notes).slice(1).map((x) => x.replace(/^### /, "#### ")));
       }
     }
+    for (const th of theoryFor(doc, lang, opts)) {
+      const c = htmlToCompact(th.html);
+      if (!c.text) continue;
+      L.push(`### ${th.label} · ${label}`);
+      L.push(c.text);
+      notes.photos += c.photos; notes.ggb += c.ggb; notes.geo += c.geo;
+    }
   }
-  if (notes.photos || notes.ggb) {
-    L.push(`(картинки заменены маркерами: фото — ${notes.photos}, GeoGebra — ${notes.ggb}; ссылки не нужны)`);
+  if (notes.photos || notes.ggb || notes.geo) {
+    L.push(`(картинки заменены маркерами: фото — ${notes.photos}, GeoGebra — ${notes.ggb}, геометрия/рисунки — ${notes.geo}; ссылки не нужны)`);
+  }
+  if (notes.geo) {
+    L.push("([Геометрия: …] — тексты и точки рисунка из редактора геометрии, их тоже нужно проверять и переводить; [рисунок: …] — что написано на отрисованной картинке превью.)");
   }
   return L.join("\n");
 }
@@ -315,7 +377,8 @@ function fence(lang, body) {
 }
 
 function cleanOption(o, photos) {
-  const out = { name: o.name, type: o.type || o.optionType };
+  // формат окна «Переменные в JSON» в редакторе TestBor: ключ optionType — такой JSON вставляется туда как есть
+  const out = { name: o.name, optionType: o.optionType || o.type };
   for (const k of ["intList", "doubleList", "stringList"]) {
     if (Array.isArray(o[k]) && o[k].length) {
       let list = o[k];
@@ -345,12 +408,27 @@ function optionsJson(options, photos) {
   return "[\n" + options.map((o) => "  " + JSON.stringify(cleanOption(o, photos))).join(",\n") + "\n]";
 }
 
-/** data-xml="GGBTEXTS:…" -> data-xml="[ggb texts: метка = текст; …]" (читаемо для ИИ и человека) */
+/**
+ * Маркеры -> читаемо для ИИ и человека:
+ *  data-xml="GGBTEXTS:…"            -> data-xml="[ggb texts: метка = текст; …]"
+ *  data-geometry-scene="GEOTEXTS:…" -> data-geometry-scene="[geometry: matn1 = {{a}}; точки: A, B]"
+ *  src="SVGTEXTS:…"                 -> src="[svg texts: …]"
+ */
 function ggbReadable(html) {
-  return String(html || "").replace(/data-xml="(GGBTEXTS:[^"]*)"/g, (m, v) => {
-    const t = decodeMarker(v);
-    return t ? `data-xml="[ggb texts: ${formatTexts(t).replace(/"/g, "'")}]"` : m;
-  });
+  const q = (s) => s.replace(/"/g, "'");
+  return String(html || "")
+    .replace(/data-xml="(GGBTEXTS:[^"]*)"/g, (m, v) => {
+      const t = decodeMarker(v);
+      return t ? `data-xml="[ggb texts: ${q(formatTexts(t))}]"` : m;
+    })
+    .replace(/data-geometry-scene="(GEOTEXTS:[^"]*)"/g, (m, v) => {
+      const t = decodeGeoMarker(v);
+      return t ? `data-geometry-scene="[geometry: ${q(formatScene(t))}]"` : m;
+    })
+    .replace(/src="(SVGTEXTS:[^"]*)"/g, (m, v) => {
+      const t = decodeSvgMarker(v);
+      return t ? `src="[svg texts: ${q(formatSvg(t))}]"` : m;
+    });
 }
 
 function codeLanguage(label, v, opts, notes) {
@@ -360,6 +438,7 @@ function codeLanguage(label, v, opts, notes) {
     const h0 = ggbReadable(html);
     const h = opts.photos ? photoHtml(h0) : h0;
     if (/\[ggb (removed|texts)/.test(h)) notes.ggb = true;
+    if (/\[(geometry|svg texts):/.test(h)) notes.geo = true;
     return h;
   };
   L.push(`## ${label}${v.status ? ` · ${v.status}` : ""}`);
@@ -381,55 +460,86 @@ function codeLanguage(label, v, opts, notes) {
   return L;
 }
 
+/**
+ * Копия «Код (HTML / JSON)». doc — extractTask(…, { keepBlobs: true }): HTML полей ровно как в TestBor
+ * (сцены геометрии, SVG, base64 не вырезаны). Каждый выбранный язык — один полный блок.
+ * opts: languages, preview, theory, photos (ссылки картинок → [фото]).
+ */
+/**
+ * Инструкция для ИИ: перевести выбранные языки задания на язык `to` и вернуть ответ строго по блокам —
+ * такой ответ вставляется кнопкой «⤓ Вставить в редактор» и читается глазами (каждое поле — свой блок).
+ */
+export function translatePrompt(doc, opts) {
+  const to = String(opts.translateTo).toUpperCase();
+  const src = selectedLangs(doc, opts).map(langLabel).filter((l) => l !== to);
+  const from = src.length ? src.join(" и ") : "исходного языка";
+  const nVar = Math.max(0, ...selectedLangs(doc, opts).map((l) => ((versionOf(doc, l) || {}).choices_html || []).length));
+  const fence = "```";
+  const variants = nVar
+    ? ["### Варианты (HTML)", fence + "html", ...Array.from({ length: nVar }, (_, i) => `<!-- вариант ${i + 1} -->\n…`), fence]
+    : [];
+  return [
+    `ЗАДАЧА: переведи задание ниже с ${from} на ${to}.`,
+    "",
+    "Правила:",
+    "- Переводи только текст для ученика. HTML-теги, атрибуты (style, width, mathcolor…), MathML, переменные вида {{a}}, src картинок, data-geometry-scene, data-latex — оставь байт в байт.",
+    "- Формулы (<math>…</math>) не переводи, кроме слов внутри <mtext>/<mi> вроде единиц (км → km).",
+    `- Параметры: переведи только слова в stringList (имена, единицы, формы слов в IF_ELSE — согласуй склонение с языком ${to}); name, optionType, intList, latex и условия IF_ELSE не меняй. Если параметр со словами в тексте ${to} не нужен — оставь как есть.`,
+    "- Ничего не сокращай, не объединяй и не добавляй. Порядок вариантов не меняй.",
+    "",
+    "ФОРМАТ ОТВЕТА — строго так, каждый блок отдельно, без текста между блоками:",
+    "",
+    `## ${to}`,
+    "### Заявление (HTML)",
+    fence + "html", "…", fence,
+    ...variants,
+    "### Объяснение (HTML)",
+    fence + "html", "…", fence,
+    `### Параметры ${to} (JSON)`,
+    fence + "json", "[ … ]", fence,
+    "### Замечания",
+    "(здесь — что вызвало сомнения; если всё ясно, напиши «нет»)",
+    "",
+    "=== ЗАДАНИЕ ===",
+    ""
+  ].join("\n");
+}
+
 export function codeTask(doc, opts = {}) {
   if (doc.theory_page) opts = { ...opts, theory: true, preview: false };
-  const t = doc.task || {};
-  const notes = { ggb: false };
-  const L = [];
-  L.push(doc.theory_page ? `# ${t.type} ${t.id}${t.topic ? ` · ${t.topic}` : ""}` : `# Задание ${t.id} · ${t.type || "?"}${t.level != null ? ` · уровень ${t.level}` : ""} · шаблон: ${t.is_template ? "да" : "нет"}`);
-  if (t.topic && !doc.theory_page) L.push(`Тема: ${t.topic}${t.topic_id != null ? ` (id ${t.topic_id})` : ""}`);
-
-  if (!doc.theory_page) {
-  L.push(...codeLanguage("UZ", doc.uz, opts, notes));
-  L.push(...codeLanguage("RU", doc.ru, opts, notes));
-  }
-
-  const tpl = doc.template || {};
-  const byLang = tpl.options_by_language;
-  if (byLang && Object.keys(byLang).length > 1) {
-    for (const [lang, options] of Object.entries(byLang)) {
-      L.push(`## Параметры (JSON, язык сайта: ${langLabel(lang)})`);
-      L.push(fence("json", optionsJson(options, opts.photos)));
-    }
-  } else if ((tpl.options || []).length) {
-    const lang = doc.parameters_context && doc.parameters_context.language_context;
-    L.push(`## Параметры (JSON${lang ? `, язык сайта: ${String(lang).slice(0, 2).toUpperCase()}` : ""})`);
-    L.push(fence("json", optionsJson(tpl.options, opts.photos)));
-  } else {
-    if (!doc.theory_page) L.push("## Параметры: нет");
-  }
-
-  if (opts.preview && Array.isArray(doc.preview) && doc.preview.length) {
-    for (const p of doc.preview) {
-      L.push(`## Превью ${langLabel(p.language)} (подставленный вариант${p.possibly_stale ? ", возможно устарел" : ""})`);
-      L.push(...codeLanguage(`${langLabel(p.language)}-превью`, { ...p, status: null }, opts, notes).slice(1));
-    }
-  }
-  if (opts.theory && doc.theory) {
-    for (const [kind, label] of [["remember", "Remember (правило)"], ["example", "Example (пример)"]]) {
-      const th = doc.theory[kind];
-      if (!th || !th.captured) continue;
-      for (const lang of ["uz", "ru"]) {
-        const ver = th.versions && th.versions[lang];
-        if (!ver || !ver.html) continue;
-        L.push(`## ${label} · ${langLabel(lang)} (HTML)`);
-        L.push(fence("html", opts.photos ? photoHtml(ggbReadable(ver.html)) : ggbReadable(ver.html)));
-        if (/\[ggb (removed|texts)/.test(ver.html) || /GGBTEXTS:/.test(ver.html)) notes.ggb = true;
+  const notes = { ggb: false, geo: false };
+  const L = opts.translateTo && !doc.theory_page ? [translatePrompt(doc, opts), ...header(doc)] : header(doc);
+  const H = (html) => (opts.photos ? photoHtml(ggbReadable(html)) : ggbReadable(html));
+  const langs = selectedLangs(doc, opts);
+  if (!langs.length) L.push("(не выбран ни один язык)");
+  for (const lang of langs) {
+    const label = langLabel(lang);
+    if (!doc.theory_page) {
+      L.push(...codeLanguage(label, versionOf(doc, lang), opts, notes));
+      const p = optionsFor(doc, lang);
+      if (p.none) L.push(`### Параметры ${label}: нет`);
+      else {
+        L.push(`### Параметры ${label} (JSON${p.unknown ? ", язык не определён" : p.fallbackFrom ? `, с вкладки ${langLabel(p.fallbackFrom)}` : ""})`);
+        if (p.fallbackFrom) L.push(fallbackNote(lang, p.fallbackFrom));
+        L.push(fence("json", optionsJson(p.options, opts.photos)));
       }
+      for (const pr of previewsFor(doc, lang, opts)) {
+        L.push(`### Превью ${label} (подставленный вариант${pr.possibly_stale ? ", возможно устарел" : ""})`);
+        L.push(...codeLanguage(`${label}-превью`, { ...pr, status: null }, opts, notes).slice(1).map((x) => x.replace(/^### /, "#### ")));
+      }
+    }
+    for (const th of theoryFor(doc, lang, opts)) {
+      L.push(`### ${th.label} · ${label} (HTML)`);
+      L.push(fence("html", H(th.html)));
+      if (/\[ggb (removed|texts)/.test(th.html) || /GGBTEXTS:/.test(th.html)) notes.ggb = true;
+      if (/GEOTEXTS:|SVGTEXTS:/.test(th.html)) notes.geo = true;
     }
   }
   if (notes.ggb) {
-    L.push("(В рисунках GeoGebra `data-xml` заменён списком текстов `[ggb texts: …]` — их тоже нужно переводить. Не вставляй такой HTML обратно целиком в задание с рисунком: переведи тексты и поправь их в редакторе GeoGebra вручную.)");
+    L.push("(В рисунках GeoGebra `data-xml` заменён списком текстов `[ggb texts: …]` — их тоже нужно переводить.)");
+  }
+  if (notes.geo) {
+    L.push("(В рисунках `data-geometry-scene` / `src` заменены списком текстов `[geometry: …]` / `[svg texts: …]`.)");
   }
   return L.join("\n");
 }

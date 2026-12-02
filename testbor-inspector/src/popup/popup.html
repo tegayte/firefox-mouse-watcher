@@ -28,9 +28,12 @@
     </div>
     <button id="btnCopyJson" class="btn btn-copy" disabled>Копировать задание</button>
     <div class="seg" role="group" aria-label="Формат копии">
-      <button id="fmtCode" class="seg-btn active" title="HTML полей и JSON ответа и параметров, как хранит TestBor">Код (HTML / JSON)</button>
+      <button id="fmtCode" class="seg-btn active" title="HTML полей ровно как хранит TestBor (рисунки и формулы не вырезаны) + JSON ответа и параметров">Код (HTML / JSON)</button>
       <button id="fmtText" class="seg-btn" title="Читаемый текст: формулы ⟦…⟧, картинки маркерами">Текст</button>
     </div>
+    <div class="opts translate"><label title="Добавить сверху инструкцию для ИИ: перевести на выбранный язык и вернуть ответ блоками для «⤓ Вставить в редактор» (только для «Код»)">Перевод для ИИ:
+      <select id="optTranslate"><option value="">нет</option><option value="UZ">→ UZ</option><option value="RU">→ RU</option><option value="EN">→ EN</option></select></label></div>
+    <div id="langOpts" class="opts langs" title="Какие языки копировать: каждый — полный блок (поля, параметры, превью, теория)"></div>
     <div class="opts">
       <label><input type="checkbox" id="optPreview"> + превью</label>
       <label><input type="checkbox" id="optTheory"> + теория</label>

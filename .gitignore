@@ -5,6 +5,7 @@ firefox-mouse-watcher/
 
 # распакованные для отладки копии, если появятся рядом
 *.xpi
+testbor-inspector/builds/*/
 
 # python
 __pycache__/
