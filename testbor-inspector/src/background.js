@@ -77,7 +77,7 @@ initTabSwitcher();
 // только в памяти браузера, очищается при его закрытии и по CLEAR.
 
 const TASK_BUFFER_KEY = "testbor_task_buffer_v1";
-const TASK_BUFFER_MAX = 20;
+const TASK_BUFFER_MAX = 40;
 // chrome.storage.session — 10 МБ на расширение (QUOTA_BYTES). Буфер держим в 80 % квоты, по размеру,
 // а не только по числу записей: getQuestion с картинками GeoGebra бывает до нескольких МБ, и 20 таких
 // записей не поместятся — set() упадёт, а после выгрузки service worker буфер пропадёт целиком.
@@ -109,12 +109,42 @@ export function entryBytes(e) {
   return n;
 }
 
-/** Старые записи уходят первыми; последняя остаётся всегда. */
+/** getQuestion -> "questionId|язык" (параметры каждого языка приходят своим запросом), иначе null. */
+function questionKey(e) {
+  const body = typeof e.responseBody === "string" ? e.responseBody : "";
+  if (!/"getQuestion"\s*:/.test(body)) return null;
+  const req = typeof e.requestBody === "string" ? e.requestBody : JSON.stringify(e.requestBody || "");
+  const id = (req.match(/"questionId"\s*:\s*"?(\d+)/) || body.match(/"getQuestion"\s*:\s*\{\s*"id"\s*:\s*"?(\d+)/) || [])[1] || "?";
+  let lang = "";
+  for (const [k, v] of Object.entries(e.requestHeaders || {})) if (k.toLowerCase() === "accept-language") lang = String(v).slice(0, 2).toLowerCase();
+  return `${id}|${lang}|${e.tabId ?? ""}`;
+}
+
+/**
+ * Что вытеснять, когда буфер полон: сначала старые превью/теория/темы и устаревшие копии getQuestion,
+ * и только потом — самый новый getQuestion каждого задания и языка. Раньше уходили просто самые старые
+ * записи: несколько превью (renderTemplate) вытесняли getQuestion, и параметры UZ/RU пропадали.
+ * Последняя запись остаётся всегда.
+ */
 export function trimTaskBuffer(buf, budget = TASK_BUFFER_BUDGET_BYTES, max = TASK_BUFFER_MAX) {
-  let out = buf.length > max ? buf.slice(-max) : buf.slice();
+  const out = buf.slice();
+  const keys = out.map(questionKey);
+  const newest = new Map();
+  keys.forEach((k, i) => { if (k) newest.set(k, i); });
+  const rank = (i) => (i === out.length - 1 ? 3 : keys[i] && newest.get(keys[i]) === i ? 2 : keys[i] ? 1 : 0);
+  const ranks = out.map((_, i) => rank(i));
   let total = out.reduce((s, e) => s + entryBytes(e), 0);
-  while (out.length > 1 && total > budget) total -= entryBytes(out.shift());
-  return out;
+  const alive = out.map(() => true);
+  let count = out.length;
+  for (let r = 0; r < 3 && (count > max || total > budget); r++) {
+    for (let i = 0; i < out.length && (count > max || total > budget); i++) {
+      if (!alive[i] || ranks[i] !== r) continue;
+      alive[i] = false;
+      count--;
+      total -= entryBytes(out[i]);
+    }
+  }
+  return out.filter((_, i) => alive[i]);
 }
 
 async function persistTaskBuffer() {

@@ -221,6 +221,67 @@
     }
   }
 
+  // ---------------- параметры шаблона на всех языках ----------------
+  // templateOptions приходят на языке заголовка Accept-Language. Страница задания грузит getQuestion
+  // только на языке интерфейса сайта (ru), а параметры UZ/EN сайт запрашивает (GetTemplateOptions)
+  // лишь когда в редакторе открывают «Параметры» на вкладке этого языка. Поэтому, увидев getQuestion
+  // с templateOptions, сами делаем тот же запрос, что и сайт, для UZ и RU (и других языков задания)
+  // с теми же заголовками авторизации. Запрос идёт через перехваченный fetch — ответ попадает в буфер
+  // как обычный. Только чтение; каждый язык каждого задания — один раз за загрузку страницы.
+  const TEMPLATE_OPTIONS_QUERY = `
+  query GetTemplateOptions($questionId: BigInteger!) {
+    getQuestion(questionId: $questionId) {
+      templateOptions {
+        doubleList
+        stringList
+        withSign
+        id
+        intList
+        latex
+        name
+        repeatingContent
+        type
+        separator
+        asInputKey
+      }
+    }
+  }
+`;
+  const optionsRequested = new Set(); // "questionId|LANG"
+  function prefetchTemplateOptions(url, init, reqBody, responseBody) {
+    if (!/"getQuestion"\s*:/.test(responseBody) || !/"templateOptions"\s*:\s*\[/.test(responseBody)) return;
+    if (typeof reqBody !== "string") return;
+    let req;
+    try { req = JSON.parse(reqBody); } catch (e) { return; }
+    const qid = req && req.variables && req.variables.questionId;
+    if (qid == null || !/^\d+$/.test(String(qid))) return;
+    const headers = headersInitToObject(init && init.headers);
+    let own = "";
+    for (const k of Object.keys(headers)) {
+      if (k.toLowerCase() === "accept-language") { own = String(headers[k]).slice(0, 2).toUpperCase(); delete headers[k]; }
+    }
+    if (own) optionsRequested.add(`${qid}|${own}`);
+    const langs = new Set(["UZ", "RU"]);
+    for (const m of responseBody.matchAll(/"language"\s*:\s*"([A-Za-z]{2})"/g)) langs.add(m[1].toUpperCase());
+    const todo = [...langs].filter((l) => !optionsRequested.has(`${qid}|${l}`));
+    if (!todo.length) return;
+    todo.forEach((l) => optionsRequested.add(`${qid}|${l}`));
+    setTimeout(async () => {
+      for (const lang of todo) {
+        try {
+          await window.fetch(url, {
+            method: "POST",
+            credentials: (init && init.credentials) || "same-origin",
+            headers: { ...headers, "content-type": "application/json", "accept-language": lang },
+            body: JSON.stringify({ query: TEMPLATE_OPTIONS_QUERY, variables: { questionId: Number(qid) }, operationName: "GetTemplateOptions" })
+          });
+        } catch (e) {
+          optionsRequested.delete(`${qid}|${lang}`); // сеть упала — попробуем при следующем getQuestion
+        }
+      }
+    }, 500);
+  }
+
   // ---------------- fetch ----------------
   const originalFetch = window.fetch;
   window.fetch = async function (input, init) {
@@ -266,6 +327,12 @@
       }
     } catch (e) {
       responseBody = `[не удалось прочитать тело ответа: ${e}]`;
+    }
+
+    try {
+      if (typeof responseBody === "string" && response.ok) prefetchTemplateOptions(url, init, reqBody, responseBody);
+    } catch (e) {
+      /* дозапрос параметров — не критично */
     }
 
     post("network", {
