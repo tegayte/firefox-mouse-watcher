@@ -90,6 +90,44 @@
     return { langs, order: order.filter((l) => { const v = langs[l]; return v.condition || v.variants || v.explanation || v.params || v.errors.length; }) };
   }
 
+  // ---------- проверки перед вставкой (идея из сборки 0.17 друга) ----------
+  // [{ level: "err"|"warn", key, text }]: err снимает и блокирует галочку поля, warn только показывается.
+  function checkLang(L) {
+    const out = [];
+    const fields = [];
+    if (L.condition) fields.push(["condition", "Заявление", L.condition]);
+    (L.variants || []).forEach((v, i) => fields.push([`variant${i + 1}`, `Вариант ${i + 1}`, v]));
+    if (L.explanation) fields.push(["explanation", "Объяснение", L.explanation]);
+    const used = new Set();
+    for (const [key, name, h] of fields) {
+      if (/\[ggb (removed|texts)/i.test(h)) out.push({ level: "err", key, text: `${name}: заглушка GeoGebra [ggb …] — вставка сотрёт рисунок. Это поле правьте в редакторе.` });
+      if (/model-response-message-content/i.test(h)) out.push({ level: "warn", key, text: `${name}: в HTML попала обёртка чата (model-response-message-content).` });
+      const yo = (h.match(/[ёЁ]/g) || []).length;
+      if (yo) out.push({ level: "warn", key, text: `${name}: «ё» × ${yo}.` });
+      if (/(^|[^{])\{[A-Za-z_]\w*\}\}|\{\{[A-Za-z_]\w*\}($|[^}])/.test(h)) out.push({ level: "warn", key, text: `${name}: сломанные скобки параметра ({b}} или {{b}).` });
+      if (/so['‘’`]m\b|\bga teng\b|\bva\b/i.test(h.replace(/<[^>]*>/g, " "))) out.push({ level: "warn", key, text: `${name}: остался узбекский текст (so'm / va / ga teng).` });
+      for (const m of h.matchAll(/\{\{\s*([A-Za-z_]\w*)\s*\}\}/g)) used.add(m[1]);
+    }
+    if (L.params) {
+      const declared = new Set(L.params.map((p) => p && p.name).filter(Boolean));
+      declared.add("response");
+      const missing = [...used].filter((n) => !declared.has(n));
+      if (missing.length) out.push({ level: "warn", key: "params", text: `Не объявлены параметры: ${missing.map((n) => `{{${n}}}`).join(", ")}.` });
+      const yo = (JSON.stringify(L.params).match(/[ёЁ]/g) || []).length;
+      if (yo) out.push({ level: "warn", key: "params", text: `Параметры: «ё» × ${yo}.` });
+    }
+    return out;
+  }
+  const fixYo = (s) => String(s).replace(/ё/g, "е").replace(/Ё/g, "Е");
+  /** Копия языка с «ё» → «е» во всех полях и словах параметров. */
+  function withoutYo(L) {
+    return { ...L,
+      condition: L.condition && fixYo(L.condition),
+      explanation: L.explanation && fixYo(L.explanation),
+      variants: L.variants && L.variants.map(fixYo),
+      params: L.params && JSON.parse(fixYo(JSON.stringify(L.params))) };
+  }
+
   // ---------- работа со страницей ----------
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) => !!(el && (el.offsetParent || (el.getClientRects && el.getClientRects().length)));
@@ -450,6 +488,9 @@
 
   // ---------- панель ----------
   const isEditPage = () => /\/builder\/[\w-]+\/\d+\/edit(?:[/?#]|$)/.test(location.pathname + location.search);
+  const isTaskPage = () => /\/builder\/[\w-]+\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
+  const K_YO = "testbor_paste_fix_yo_v1";
+  const COPY_PREFS_KEY = "testbor_copy_prefs_v1"; // те же настройки, что у кнопки «Копировать задание» в попапе
   const editorLang = () => (new URLSearchParams(location.search).get("language") || "").toUpperCase();
 
   let host = null;
@@ -462,6 +503,7 @@
 <style>
   :host { all: initial; }
   * { box-sizing: border-box; font: 13px/1.4 system-ui, sans-serif; }
+  .pills { display:flex; gap:6px; justify-content:flex-end; }
   .pill { background:#1f5a30; color:#fff; border:0; border-radius:999px; padding:8px 14px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.25); font-weight:600; }
   .panel { width:380px; max-height:80vh; overflow:auto; background:#fff; color:#1d2330; border:1px solid #cfd5dc; border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,.25); padding:12px; }
   .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
@@ -479,12 +521,16 @@
   .err { color:#b42318; }
   .note { font-size:11px; color:#666; margin-top:6px; }
 </style>
-<button class="pill" id="open" title="TestBor Inspector: вставить переведённое задание в поля редактора">⤓ Вставить в редактор</button>
+<div class="pills"><button class="pill" id="copy" title="TestBor Inspector: скопировать задание (как «Копировать задание» в попапе, с теми же настройками)">📄 Копировать задание</button>
+<button class="pill" id="open" title="TestBor Inspector: вставить переведённое задание в поля редактора">⤓ Вставить в редактор</button></div>
+<textarea id="lastCopy" hidden readonly></textarea>
 <div class="panel" id="panel" hidden>
   <div class="head"><b>Вставить в редактор</b><button class="x" id="close" title="Свернуть">×</button></div>
   <textarea id="src" placeholder="Вставьте сюда копию «Код (HTML / JSON)» — один или несколько языков (### Заявление, ### Варианты, ### Объяснение, ### Параметры)"></textarea>
   <div class="row"><span>Язык из текста:</span><select id="lang"></select><span id="edlang" class="note"></span></div>
   <div class="fields" id="fields"></div>
+  <div class="row"><label><input type="checkbox" id="yo"> «ё» → «е» при вставке</label></div>
+  <div class="log" id="checks"></div>
   <div class="row">
     <button class="btn primary" id="go" disabled>Вставить отмеченное</button>
     <button class="btn" id="dump" title="Скопировать структуру открытого окна (без текста) — если панель не находит кнопки">Структура окна</button>
@@ -495,7 +541,38 @@
     document.documentElement.appendChild(host);
     const $ = (id) => root.getElementById(id);
     const els = { open: $("open"), panel: $("panel"), close: $("close"), src: $("src"), lang: $("lang"), edlang: $("edlang"),
-      fields: $("fields"), go: $("go"), dump: $("dump"), log: $("log") };
+      fields: $("fields"), go: $("go"), dump: $("dump"), log: $("log"),
+      copy: $("copy"), lastCopy: $("lastCopy"), yo: $("yo"), checks: $("checks") };
+    els.yo.checked = localStorage.getItem(K_YO) !== "0";
+    els.yo.addEventListener("change", () => { try { localStorage.setItem(K_YO, els.yo.checked ? "1" : "0"); } catch (e) { /* нет доступа */ } });
+    // Копия задания прямо со страницы: тот же COPY_TASK, что в попапе. Последняя копия лежит ещё и в
+    // скрытом #lastCopy (в открытом shadowRoot панели), host.dataset.copied — номер и длина: так копию
+    // может забрать автоматизация в браузере, которой попап недоступен.
+    els.copy.addEventListener("click", async () => {
+      const label = els.copy.textContent;
+      els.copy.disabled = true;
+      els.copy.textContent = "Собираю…";
+      try {
+        let opts = { format: "code" };
+        try {
+          const p = (await chrome.storage.local.get(COPY_PREFS_KEY))[COPY_PREFS_KEY];
+          if (p) opts = { format: p.format === "text" ? "text" : "code", preview: !!p.preview, theory: !!p.theory,
+            photos: !!p.photos, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
+        } catch (e) { /* настройки не обязательны */ }
+        const r = await chrome.runtime.sendMessage({ __testborInspector: true, cmd: "COPY_TASK",
+          tab: { url: location.href, title: document.title }, opts });
+        if (!r || !r.ok || !r.text) throw new Error((r && r.message) || "Задание не найдено. Обновите страницу (F5) и повторите.");
+        els.lastCopy.value = r.text;
+        const id = (location.pathname.match(/\/builder\/[\w-]+\/(\d+)/) || [])[1] || "?";
+        host.dataset.copied = `${id}|${r.text.length}|${Date.now()}`;
+        let ok = true;
+        try { await navigator.clipboard.writeText(r.text); } catch (e) { ok = false; }
+        els.copy.textContent = ok ? `✓ Скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "Собрал, но буфер недоступен";
+      } catch (e) {
+        els.copy.textContent = `✗ ${e.message}`.slice(0, 90);
+      }
+      setTimeout(() => { els.copy.textContent = label; els.copy.disabled = false; }, 2500);
+    });
     let parsed = { langs: {}, order: [] };
     const log = (s, err) => { const d = document.createElement("div"); if (err) d.className = "err"; d.textContent = s; els.log.appendChild(d); els.log.scrollTop = 1e9; };
 
@@ -516,6 +593,17 @@
         els.fields.appendChild(lab);
       }
       for (const e of L.errors) log(e, true);
+      els.checks.textContent = "";
+      for (const c of checkLang(L)) {
+        const d = document.createElement("div");
+        if (c.level === "err") {
+          d.className = "err";
+          const cb = els.fields.querySelector(`input[value="${c.key}"]`);
+          if (cb) { cb.checked = false; cb.disabled = true; }
+        }
+        d.textContent = (c.level === "err" ? "⛔ " : "⚠ ") + c.text;
+        els.checks.appendChild(d);
+      }
       els.go.disabled = !items.length;
     }
     function reparse() {
@@ -530,15 +618,16 @@
     els.src.addEventListener("input", reparse);
     els.lang.addEventListener("change", renderFields);
     els.open.addEventListener("click", () => { els.panel.hidden = false; els.open.hidden = true; });
-    els.close.addEventListener("click", () => { els.panel.hidden = true; els.open.hidden = false; });
+    els.close.addEventListener("click", () => { els.panel.hidden = true; els.open.hidden = !isEditPage(); });
     els.dump.addEventListener("click", async () => {
       const s = structure();
       try { await navigator.clipboard.writeText(s); log(`Структура скопирована (${s.length} симв.) — пришлите её.`); }
       catch (e) { log(s); }
     });
     els.go.addEventListener("click", async () => {
-      const L = parsed.langs[els.lang.value];
-      if (!L) return;
+      const L0 = parsed.langs[els.lang.value];
+      if (!L0) return;
+      const L = els.yo.checked ? withoutYo(L0) : L0;
       const want = new Set([...els.fields.querySelectorAll("input:checked")].map((c) => c.value));
       const ed = editorLang();
       if (ed && els.lang.value !== "?" && ed !== els.lang.value
@@ -563,9 +652,15 @@
   }
 
   function sync() {
-    const on = isEditPage();
+    const on = isTaskPage();
     if (on && !host) buildPanel();
-    if (host) host.style.display = on ? "" : "none";
+    if (!host) return;
+    host.style.display = on ? "" : "none";
+    // «Вставить» — только в редакторе; «Копировать» — на любой странице задания.
+    const r = host.shadowRoot, edit = isEditPage();
+    const panel = r.getElementById("panel"), open = r.getElementById("open");
+    if (!edit) { panel.hidden = true; open.hidden = true; }
+    else if (panel.hidden) open.hidden = false;
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", sync, { once: true }); else sync();
   setInterval(sync, 1000); // переходы внутри сайта (SPA)

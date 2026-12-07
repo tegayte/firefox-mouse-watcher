@@ -466,7 +466,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true; // ответ асинхронный
     }
     case "COPY_TASK": {
-      copyTask(msg.tab || null, msg.opts || {}).then(sendResponse);
+      // Кнопка на странице задания не знает id вкладки — берём вкладку отправителя.
+      copyTask(msg.tab && msg.tab.id != null ? msg.tab
+        : sender && sender.tab ? { id: sender.tab.id, url: sender.tab.url, title: sender.tab.title } : msg.tab || null,
+        msg.opts || {}).then(sendResponse);
       return true; // ответ асинхронный
     }
     case "TAB_SWITCHER_STATUS": {

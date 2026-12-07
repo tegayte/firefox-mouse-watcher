@@ -262,7 +262,13 @@ export function taskLanguages(doc) {
 /** opts.languages — список выбранных языков ("UZ"/"uz"); не задан — все языки задания. */
 function selectedLangs(doc, opts) {
   const all = taskLanguages(doc);
-  if (!Array.isArray(opts.languages)) return all;
+  if (!Array.isArray(opts.languages)) {
+    // Кнопка на странице передаёт языки, с которых в попапе сняты галочки.
+    if (!Array.isArray(opts.langsOff) || !opts.langsOff.length) return all;
+    const off = new Set(opts.langsOff.map((x) => String(x).toLowerCase()));
+    const left = all.filter((l) => !off.has(l));
+    return left.length ? left : all;
+  }
   const want = new Set(opts.languages.map((x) => String(x).toLowerCase()));
   return all.filter((l) => want.has(l));
 }
