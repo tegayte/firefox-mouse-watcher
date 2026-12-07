@@ -491,7 +491,39 @@
   const isTaskPage = () => /\/builder\/[\w-]+\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
   const K_YO = "testbor_paste_fix_yo_v1";
   const K_AUTO = "testbor_copy_after_preview_v1";
-  const K_POS = "testbor_paste_pos_v1";
+  const K_POS = "testbor_paste_pos_v2"; // {right, bottom}, если вы перетащили кнопки; иначе — авто
+  let userPos = null;
+  try {
+    const p = JSON.parse(localStorage.getItem(K_POS) || "null");
+    if (p && Number.isFinite(p.right) && Number.isFinite(p.bottom)) userPos = p;
+  } catch (e) { /* нет сохранённого места */ }
+  /** Левый край открытой справа панели «Параметры шаблона» (или null). */
+  function paramsPanelLeft() {
+    for (const el of document.querySelectorAll("h1,h2,h3,h4,h5,h6,div,span,p")) {
+      if (el.childElementCount > 1 || !/^\s*Параметры шаблона\s*$/.test(el.textContent || "")) continue;
+      if (host && host.contains(el)) continue;
+      let box = el;
+      for (let i = 0; i < 12 && box && box !== document.body; i++, box = box.parentElement) {
+        const r = box.getBoundingClientRect();
+        if (r.width >= 250 && r.height >= 300 && r.width < innerWidth * 0.9) {
+          return r.left > innerWidth / 3 && r.width > 0 ? r.left : null;
+        }
+      }
+    }
+    return null;
+  }
+  /** Авто: правый нижний угол; если открыта «Параметры шаблона» — вплотную левее неё. */
+  function place() {
+    if (!host) return;
+    let right = 16, bottom = 16;
+    if (userPos) { right = userPos.right; bottom = userPos.bottom; }
+    else {
+      const left = paramsPanelLeft();
+      if (left != null) right = Math.round(innerWidth - left + 12);
+    }
+    host.style.right = Math.max(0, Math.min(right, innerWidth - 60)) + "px";
+    host.style.bottom = Math.max(0, Math.min(bottom, innerHeight - 40)) + "px";
+  }
   const COPY_PREFS_KEY = "testbor_copy_prefs_v1"; // те же настройки, что у кнопки «Копировать задание» в попапе
   const editorLang = () => (new URLSearchParams(location.search).get("language") || "").toUpperCase();
 
@@ -499,25 +531,18 @@
   function buildPanel() {
     host = document.createElement("div");
     host.id = "testbor-paste-panel";
-    // По умолчанию — левый нижний угол: справа в редакторе открывается «Параметры шаблона» и кнопки её перекрывали.
-    // Панель можно перетащить за ⠿, место запоминается.
-    host.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:2147483646";
-    try {
-      const pos = JSON.parse(localStorage.getItem(K_POS) || "null");
-      if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.bottom)) {
-        host.style.left = Math.max(0, Math.min(pos.left, innerWidth - 60)) + "px";
-        host.style.bottom = Math.max(0, Math.min(pos.bottom, innerHeight - 40)) + "px";
-      }
-    } catch (e) { /* нет сохранённого места */ }
+    // Правый нижний угол; когда в редакторе открыта «Параметры шаблона» — вплотную левее неё (place()).
+    // Можно перетащить за ⠿ — место запоминается; двойной клик по ⠿ — снова авто.
+    host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483646";
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
 <style>
   :host { all: initial; }
   * { box-sizing: border-box; font: 13px/1.4 system-ui, sans-serif; }
-  .pills { display:flex; gap:6px; justify-content:flex-start; align-items:center; }
+  .pills { display:flex; gap:6px; justify-content:flex-end; align-items:center; }
   .grip { cursor:grab; user-select:none; color:#1f5a30; background:rgba(255,255,255,.9); border:1px solid #cfd5dc; border-radius:6px; padding:4px 5px; font-size:14px; line-height:1; }
   .grip:active { cursor:grabbing; }
-  .auto { display:block; text-align:left; margin-top:4px; font-size:11px; color:#333; background:rgba(255,255,255,.9); border-radius:6px; padding:1px 6px; }
+  .auto { display:block; text-align:right; margin-top:4px; font-size:11px; color:#333; background:rgba(255,255,255,.9); border-radius:6px; padding:1px 6px; }
   .pill { background:#1f5a30; color:#fff; border:0; border-radius:999px; padding:8px 14px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.25); font-weight:600; }
   .panel { width:380px; max-height:80vh; overflow:auto; background:#fff; color:#1d2330; border:1px solid #cfd5dc; border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,.25); padding:12px; }
   .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
@@ -535,7 +560,7 @@
   .err { color:#b42318; }
   .note { font-size:11px; color:#666; margin-top:6px; }
 </style>
-<div class="pills"><span class="grip" id="grip" title="Перетащить кнопки (место запоминается; двойной клик — вернуть в левый нижний угол)">⠿</span><button class="pill" id="copy" title="TestBor Inspector: скопировать задание (как «Копировать задание» в попапе, с теми же настройками)">📄 Копировать задание</button>
+<div class="pills"><span class="grip" id="grip" title="Перетащить кнопки (место запоминается; двойной клик — снова авто: справа, левее «Параметров шаблона»)">⠿</span><button class="pill" id="copy" title="TestBor Inspector: скопировать задание (как «Копировать задание» в попапе, с теми же настройками)">📄 Копировать задание</button>
 <button class="pill" id="open" title="TestBor Inspector: вставить переведённое задание в поля редактора">⤓ Вставить в редактор</button></div>
 <label class="auto" title="Когда вы нажимаете «Превью», задание само копируется (вместе с превью) и попадает в накопитель"><input type="checkbox" id="auto"> автокопия после превью</label>
 <textarea id="lastCopy" hidden readonly></textarea>
@@ -569,22 +594,23 @@
       ev.preventDefault();
       grip.setPointerCapture(ev.pointerId);
       const r = host.getBoundingClientRect();
-      const dx = ev.clientX - r.left, dy = r.bottom - ev.clientY;
+      const dx = r.right - ev.clientX, dy = r.bottom - ev.clientY;
       const move = (e) => {
-        host.style.left = Math.max(0, Math.min(e.clientX - dx, innerWidth - 60)) + "px";
-        host.style.bottom = Math.max(0, Math.min(innerHeight - e.clientY - dy, innerHeight - 40)) + "px";
+        userPos = { right: Math.round(innerWidth - e.clientX - dx), bottom: Math.round(innerHeight - e.clientY - dy) };
+        place();
       };
       const up = () => {
         grip.removeEventListener("pointermove", move);
         grip.removeEventListener("pointerup", up);
-        try { localStorage.setItem(K_POS, JSON.stringify({ left: parseFloat(host.style.left), bottom: parseFloat(host.style.bottom) })); } catch (e) { /* нет доступа */ }
+        try { if (userPos) localStorage.setItem(K_POS, JSON.stringify(userPos)); } catch (e) { /* нет доступа */ }
       };
       grip.addEventListener("pointermove", move);
       grip.addEventListener("pointerup", up);
     });
     grip.addEventListener("dblclick", () => {
-      host.style.left = "16px"; host.style.bottom = "16px";
+      userPos = null;
       try { localStorage.removeItem(K_POS); } catch (e) { /* нет доступа */ }
+      place();
     });
 
     let copyBusy = false;
@@ -723,9 +749,12 @@
     const panel = r.getElementById("panel"), open = r.getElementById("open");
     if (!edit) { panel.hidden = true; open.hidden = true; }
     else if (panel.hidden) open.hidden = false;
+    place();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", sync, { once: true }); else sync();
   setInterval(sync, 1000); // переходы внутри сайта (SPA)
+  setInterval(place, 300); // панель «Параметры шаблона» открывается/закрывается — кнопки сдвигаются за ней
+  addEventListener("resize", place);
 
   // для проверки разбора из консоли расширения
   window.__testborPasteParse = parsePaste;
