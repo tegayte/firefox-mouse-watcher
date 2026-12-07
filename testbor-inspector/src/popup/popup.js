@@ -367,6 +367,7 @@ taskEls.copy.addEventListener("click", async (ev) => {
   if (!exported) return;
   let text;
   let kind = "";
+  let gapsNote = "";
   if (ev.shiftKey) {
     text = JSON.stringify(exported.task, null, 2);
     kind = "полный JSON";
@@ -386,6 +387,7 @@ taskEls.copy.addEventListener("click", async (ev) => {
       return;
     }
     text = resp.text;
+    gapsNote = resp.gaps && resp.gaps.length ? ` ⚠ ${resp.gaps.join(", ")}` : "";
   }
   if (!(await copyText(text))) {
     taskEls.status.textContent = "Не удалось скопировать.";
@@ -395,7 +397,7 @@ taskEls.copy.addEventListener("click", async (ev) => {
   const n = (x) => x.toLocaleString("ru-RU");
   taskEls.status.textContent = kind
     ? `Скопировано (${kind}): ${n(text.length)} симв.`
-    : `Скопировано (${copyFormat === "code" ? "код" : "текст"}, ${selectedLanguages().map((c) => LANG_NAMES[c] || c).join(" + ")}): ${n(text.length)} симв.`;
+    : `Скопировано (${copyFormat === "code" ? "код" : "текст"}, ${selectedLanguages().map((c) => LANG_NAMES[c] || c).join(" + ")}): ${n(text.length)} симв.${gapsNote}`;
 });
 
 
@@ -416,7 +418,8 @@ function renderBatch(items) {
     const name = document.createElement("span");
     name.className = "b-name"; name.textContent = batchName(it); name.title = it.url || "";
     const meta = document.createElement("span");
-    meta.className = "b-meta"; meta.textContent = `${batchTime(it.savedAt)} · ${it.format === "text" ? "текст" : "код"}`;
+    meta.className = "b-meta"; meta.textContent = `${it.gaps && it.gaps.length ? "⚠ " : ""}${batchTime(it.savedAt)} · ${it.format === "text" ? "текст" : "код"}`;
+    if (it.gaps && it.gaps.length) meta.title = it.gaps.join(", ");
     const del = document.createElement("button");
     del.textContent = "×"; del.title = "Убрать из накопителя";
     del.addEventListener("click", async () => renderBatch((await send("BATCH_REMOVE", { key: it.key })).items));
@@ -431,7 +434,7 @@ async function refreshBatch() {
 refreshBatch();
 function batchIndex(items) {
   return ["# Накопитель TestBor Inspector", "", `Заданий: ${items.length}. Выгружено: ${new Date().toLocaleString("ru-RU")}.`, "",
-    ...items.map((it, i) => `${i + 1}. ${batchName(it)} — \`${it.key}.md\`${it.url ? ` — ${it.url}` : ""}`)].join("\n");
+    ...items.map((it, i) => `${i + 1}. ${batchName(it)} — \`${it.key}.md\`${it.url ? ` — ${it.url}` : ""}${it.gaps && it.gaps.length ? ` — ⚠ ${it.gaps.join(", ")}` : ""}`)].join("\n");
 }
 batchEls.zip.addEventListener("click", async () => {
   batchEls.status.textContent = "Собираю…";

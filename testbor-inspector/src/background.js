@@ -16,7 +16,7 @@
 import { redactHeaders, redactBodyText, stripBlobs } from "./lib/redact.js";
 import { buildArchitectureReport } from "./lib/report.js";
 import { extractTask, isTaskRelevantEntry, TaskExportError, downloadFileName } from "./lib/taskExtractor.js";
-import { compactTask, codeTask } from "./lib/compact.js";
+import { compactTask, codeTask, copyGaps } from "./lib/compact.js";
 import { liteBody } from "./lib/geometry.js";
 import { initTabSwitcher, setTabSwitcherEnabled, tabSwitcherStatus } from "./lib/tabSwitcher.js";
 
@@ -232,7 +232,7 @@ const BATCH_KEY = "testbor_batch_v1";
 async function batchGet() {
   try { return (await chrome.storage.local.get(BATCH_KEY))[BATCH_KEY] || {}; } catch (e) { return {}; }
 }
-async function batchPut(task, text, tab, opts) {
+async function batchPut(task, text, tab, opts, gaps) {
   const id = task && task.task && task.task.id;
   if (id == null) return null;
   const key = task.theory_page ? `${id}-${task.theory_page}` : String(id);
@@ -240,7 +240,7 @@ async function batchPut(task, text, tab, opts) {
   batch[key] = {
     key, id: String(id), title: (task.task && task.task.title) || "", type: (task.task && task.task.type) || "", topic: (task.task && task.task.topic) || "",
     theory: task.theory_page || "", url: (tab && tab.url) || "", format: opts.format === "text" ? "text" : "code",
-    chars: text.length, savedAt: Date.now(), text
+    chars: text.length, gaps: gaps || [], savedAt: Date.now(), text
   };
   await chrome.storage.local.set({ [BATCH_KEY]: batch });
   return { key, count: Object.keys(batch).length };
@@ -258,12 +258,13 @@ async function copyTask(tab, opts) {
     const records = exact ? await taskRecords() : await liteRecords(await taskRecords());
     const { task } = extractTask(records, tab, exact ? { keepBlobs: true } : {});
     const text = exact ? codeTask(task, opts) : compactTask(task, opts);
+    const gaps = copyGaps(task, opts);
     let batch = null;
     // Перевод для ИИ (инструкция сверху) в накопитель не кладём — это не копия задания для проверки.
     if (!opts.translateTo && opts.batch !== false) {
-      try { batch = await batchPut(task, text, tab, opts); } catch (e) { console.warn("[TestBor Inspector] batch:", e); }
+      try { batch = await batchPut(task, text, tab, opts, gaps); } catch (e) { console.warn("[TestBor Inspector] batch:", e); }
     }
-    return { ok: true, text, batch };
+    return { ok: true, text, batch, gaps };
   } catch (e) {
     const err = e instanceof TaskExportError ? e : new TaskExportError("EXTRACTION_FAILED", String(e), e);
     console.error("[TestBor Inspector] copy:", err.code, err.detail || "", err.cause || "");

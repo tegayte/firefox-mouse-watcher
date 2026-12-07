@@ -511,6 +511,22 @@ export function translatePrompt(doc, opts) {
   ].join("\n");
 }
 
+/**
+ * Чего не хватает в копии: параметры языка не пойманы (взяты с другой вкладки), нет превью языка.
+ * -> ["нет превью RU", "параметры UZ с вкладки RU", …] — показывается на кнопке и в накопителе.
+ */
+export function copyGaps(doc, opts = {}) {
+  const gaps = [];
+  if (doc.theory_page) return gaps;
+  for (const lang of selectedLangs(doc, opts)) {
+    const label = langLabel(lang);
+    const p = optionsFor(doc, lang);
+    if (p.fallbackFrom) gaps.push(`параметры ${label} с вкладки ${langLabel(p.fallbackFrom)}`);
+    if (doc.task && doc.task.is_template && opts.preview && !previewsFor(doc, lang, opts).length) gaps.push(`нет превью ${label}`);
+  }
+  return gaps;
+}
+
 export function codeTask(doc, opts = {}) {
   if (doc.theory_page) opts = { ...opts, theory: true, preview: false };
   const notes = { ggb: false, geo: false };

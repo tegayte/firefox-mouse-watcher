@@ -490,6 +490,7 @@
   const isEditPage = () => /\/builder\/[\w-]+\/\d+\/edit(?:[/?#]|$)/.test(location.pathname + location.search);
   const isTaskPage = () => /\/builder\/[\w-]+\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
   const K_YO = "testbor_paste_fix_yo_v1";
+  const K_AUTO = "testbor_copy_after_preview_v1";
   const COPY_PREFS_KEY = "testbor_copy_prefs_v1"; // те же настройки, что у кнопки «Копировать задание» в попапе
   const editorLang = () => (new URLSearchParams(location.search).get("language") || "").toUpperCase();
 
@@ -504,6 +505,7 @@
   :host { all: initial; }
   * { box-sizing: border-box; font: 13px/1.4 system-ui, sans-serif; }
   .pills { display:flex; gap:6px; justify-content:flex-end; }
+  .auto { display:block; text-align:right; margin-top:4px; font-size:11px; color:#333; background:rgba(255,255,255,.9); border-radius:6px; padding:1px 6px; }
   .pill { background:#1f5a30; color:#fff; border:0; border-radius:999px; padding:8px 14px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.25); font-weight:600; }
   .panel { width:380px; max-height:80vh; overflow:auto; background:#fff; color:#1d2330; border:1px solid #cfd5dc; border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,.25); padding:12px; }
   .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
@@ -523,6 +525,7 @@
 </style>
 <div class="pills"><button class="pill" id="copy" title="TestBor Inspector: скопировать задание (как «Копировать задание» в попапе, с теми же настройками)">📄 Копировать задание</button>
 <button class="pill" id="open" title="TestBor Inspector: вставить переведённое задание в поля редактора">⤓ Вставить в редактор</button></div>
+<label class="auto" title="Когда вы нажимаете «Превью», задание само копируется (вместе с превью) и попадает в накопитель"><input type="checkbox" id="auto"> автокопия после превью</label>
 <textarea id="lastCopy" hidden readonly></textarea>
 <div class="panel" id="panel" hidden>
   <div class="head"><b>Вставить в редактор</b><button class="x" id="close" title="Свернуть">×</button></div>
@@ -542,37 +545,59 @@
     const $ = (id) => root.getElementById(id);
     const els = { open: $("open"), panel: $("panel"), close: $("close"), src: $("src"), lang: $("lang"), edlang: $("edlang"),
       fields: $("fields"), go: $("go"), dump: $("dump"), log: $("log"),
-      copy: $("copy"), lastCopy: $("lastCopy"), yo: $("yo"), checks: $("checks") };
+      copy: $("copy"), lastCopy: $("lastCopy"), auto: $("auto"), yo: $("yo"), checks: $("checks") };
     els.yo.checked = localStorage.getItem(K_YO) !== "0";
     els.yo.addEventListener("change", () => { try { localStorage.setItem(K_YO, els.yo.checked ? "1" : "0"); } catch (e) { /* нет доступа */ } });
     // Копия задания прямо со страницы: тот же COPY_TASK, что в попапе. Последняя копия лежит ещё и в
     // скрытом #lastCopy (в открытом shadowRoot панели), host.dataset.copied — номер и длина: так копию
     // может забрать автоматизация в браузере, которой попап недоступен.
-    els.copy.addEventListener("click", async () => {
-      const label = els.copy.textContent;
+    let copyBusy = false;
+    async function copyFromPage(auto) {
+      if (copyBusy) return;
+      copyBusy = true;
+      const label = "📄 Копировать задание";
       els.copy.disabled = true;
       els.copy.textContent = "Собираю…";
       try {
         let opts = { format: "code" };
         try {
           const p = (await chrome.storage.local.get(COPY_PREFS_KEY))[COPY_PREFS_KEY];
-          if (p) opts = { format: p.format === "text" ? "text" : "code", preview: !!p.preview, theory: !!p.theory,
+          if (p) opts = { format: p.format === "text" ? "text" : "code", theory: !!p.theory,
             photos: !!p.photos, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
         } catch (e) { /* настройки не обязательны */ }
+        opts.preview = true; // превью — подсказка для ИИ, с кнопки на странице всегда вместе с ним
         const r = await chrome.runtime.sendMessage({ __testborInspector: true, cmd: "COPY_TASK",
           tab: { url: location.href, title: document.title }, opts });
         if (!r || !r.ok || !r.text) throw new Error((r && r.message) || "Задание не найдено. Обновите страницу (F5) и повторите.");
         els.lastCopy.value = r.text;
         const id = (location.pathname.match(/\/builder\/[\w-]+\/(\d+)/) || [])[1] || "?";
         host.dataset.copied = `${id}|${r.text.length}|${Date.now()}`;
+        host.dataset.gaps = (r.gaps || []).join(", ");
         let ok = true;
         try { await navigator.clipboard.writeText(r.text); } catch (e) { ok = false; }
         const inBatch = r.batch ? ` · в накопителе ${r.batch.count}` : "";
-        els.copy.textContent = (ok ? `✓ Скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "Собрал, но буфер недоступен") + inBatch;
+        const gaps = r.gaps && r.gaps.length ? ` · ⚠ ${r.gaps.join(", ")}` : "";
+        els.copy.textContent = (auto ? "✓ После превью: " : "✓ ")
+          + (ok ? `скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "в накопителе, буфер недоступен") + inBatch + gaps;
       } catch (e) {
         els.copy.textContent = `✗ ${e.message}`.slice(0, 90);
       }
-      setTimeout(() => { els.copy.textContent = label; els.copy.disabled = false; }, 2500);
+      setTimeout(() => { els.copy.textContent = label; els.copy.disabled = false; copyBusy = false; }, 4000);
+    }
+    els.copy.addEventListener("click", () => copyFromPage(false));
+    // Автокопия после превью: сайт отдал renderTemplate (вы нажали «Превью») — копируем задание уже с превью.
+    els.auto.checked = localStorage.getItem(K_AUTO) !== "0";
+    els.auto.addEventListener("change", () => { try { localStorage.setItem(K_AUTO, els.auto.checked ? "1" : "0"); } catch (e) { /* нет доступа */ } });
+    let autoTimer = null;
+    window.addEventListener("message", (event) => {
+      if (event.source !== window || !els.auto.checked || !isTaskPage()) return;
+      const d = event.data;
+      if (!d || !d.__testborInspectorPage || d.kind !== "network" || !d.entry) return;
+      const body = typeof d.entry.responseBody === "string" ? d.entry.responseBody : "";
+      if (!/"renderTemplate"\s*:/.test(body)) return;
+      // ответ ещё идёт в background — даём ему дойти; несколько превью подряд → одна копия
+      clearTimeout(autoTimer);
+      autoTimer = setTimeout(() => copyFromPage(true), 800);
     });
     let parsed = { langs: {}, order: [] };
     const log = (s, err) => { const d = document.createElement("div"); if (err) d.className = "err"; d.textContent = s; els.log.appendChild(d); els.log.scrollTop = 1e9; };
