@@ -567,7 +567,8 @@
         host.dataset.copied = `${id}|${r.text.length}|${Date.now()}`;
         let ok = true;
         try { await navigator.clipboard.writeText(r.text); } catch (e) { ok = false; }
-        els.copy.textContent = ok ? `✓ Скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "Собрал, но буфер недоступен";
+        const inBatch = r.batch ? ` · в накопителе ${r.batch.count}` : "";
+        els.copy.textContent = (ok ? `✓ Скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "Собрал, но буфер недоступен") + inBatch;
       } catch (e) {
         els.copy.textContent = `✗ ${e.message}`.slice(0, 90);
       }
