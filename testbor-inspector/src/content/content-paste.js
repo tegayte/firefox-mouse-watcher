@@ -45,7 +45,7 @@
     let skipLang = false;    // внутри превью — до следующего языка
     let buf = [];
     const cur = () => {
-      if (!langs[lang]) { langs[lang] = { condition: null, variants: null, explanation: null, params: null, paramsFrom: null, errors: [] }; order.push(lang); }
+      if (!langs[lang]) { langs[lang] = { condition: null, variants: null, explanation: null, params: null, paramsFrom: null, answerKey: null, errors: [] }; order.push(lang); }
       return langs[lang];
     };
     const flush = () => {
@@ -65,6 +65,10 @@
           const from = sectionTitle.match(/с вкладки\s+([A-Za-z]{2})/i);
           L.paramsFrom = from ? from[1].toUpperCase() : null;
         } catch (e) { L.errors.push(`Параметры: JSON не читается (${e.message})`); }
+      } else if (section === "answerKey") {
+        // «Ключ ответа (JSON)» не вставляется (окна для него нет), но нужен для напоминания после вставки
+        const i = body.indexOf("{"), j = body.lastIndexOf("}");
+        try { L.answerKey = JSON.parse(body.slice(i, j + 1)); } catch (e) { /* не обязателен */ }
       } else if (section === "variants") {
         const parts = body.split(/<!--\s*(?:вариант|variant)\s*\d+[^>]*-->/i).map((x) => x.trim()).filter(Boolean);
         L.variants = parts.length ? parts : [body];
@@ -83,6 +87,7 @@
       const lm = h.match(/^(UZ|RU|EN|TR|KZ|KK|TJ|KY)\b/);
       if (lm) { lang = lm[1].toUpperCase(); skipLang = false; continue; }
       if (/превью|preview/i.test(h)) { skipLang = true; continue; }
+      if (!skipLang && /^ключ ответа/i.test(h)) { section = "answerKey"; continue; }
       if (skipLang || /remember|example|ключ|answer|замечани|notes?\b/i.test(h)) continue;
       for (const [re, sec] of SECTION) if (re.test(h)) { section = sec; break; }
     }
@@ -395,6 +400,25 @@
       && (!stop || (b.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING)));
     const edits = btns.filter(isEditIcon);
     return { buttons: edits, why: edits.length ? "" : `в блоке «Варианты» не узнал иконку ✎ (иконок без подписи: ${btns.length})` };
+  }
+
+  // Поля ответа {{response}}: при «HTML-код» → «Применить» редактор TestBor пересоздаёт их из HTML, и настройки
+  // ответа (значение, способ проверки «Equivalent value / answer», альтернативы) сбрасываются. Расширение
+  // эти настройки не заполняет (окно ответа ещё не изучено), поэтому после вставки выводит их список.
+  const EVAL_RU = { EQUIVALENT_VALUE: "Equivalent value", EQUIVALENT_ANSWER: "Equivalent answer" };
+  function answersReminder(L, want, log) {
+    const html = [want.has("condition") ? L.condition : "", want.has("explanation") ? L.explanation : ""].join("\n");
+    if (!/\{\{\s*response\d*\s*\}\}/.test(html)) return;
+    const answers = L.answerKey && Array.isArray(L.answerKey.answers) ? L.answerKey.answers : null;
+    if (!answers || !answers.length) {
+      log("⚠ В заявлении есть поля ответа {{response}} — проверьте ответы: после вставки HTML редактор может сбросить их настройки.", true);
+      return;
+    }
+    const line = (a, i) => {
+      const alt = Array.isArray(a.alternatives) && a.alternatives.length ? `; альтернативы: ${a.alternatives.map((x) => (x && typeof x === "object" ? x.value ?? JSON.stringify(x) : x)).join(", ")}` : "";
+      return `  ${i + 1}) ${a.value ?? "?"} — ${EVAL_RU[a.evaluationMethod] || a.evaluationMethod || "способ?"}${alt}`;
+    };
+    log(["⚠ Проверьте ответы: после вставки HTML редактор мог сбросить их. Было в копии:", ...answers.map(line)].join("\n"), true);
   }
 
   async function fillFields(data, want, log) {
@@ -728,6 +752,7 @@
         if (fieldsWanted.length) {
           const n = await fillFields(L, want, log);
           log(`Полей вставлено: ${n}.`);
+          answersReminder(L, want, log);
         }
         if (want.has("params")) await fillParams(L.params, log);
         log("Готово. Проверьте поля и нажмите «Сохранить черновик» (или «Отправить на утверждение»).");
