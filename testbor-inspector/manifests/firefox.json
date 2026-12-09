@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TestBor Inspector",
-  "version": "0.17.3",
+  "version": "0.18.0",
   "description": "Исследование TestBor и копирование заданий. В TestBor ничего не отправляет и никуда не передаёт данные. Встроенный Native Tab Switcher (вкл/выкл в попапе).",
 
   "icons": {

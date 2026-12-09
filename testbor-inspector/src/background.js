@@ -18,6 +18,7 @@ import { buildArchitectureReport } from "./lib/report.js";
 import { extractTask, isTaskRelevantEntry, TaskExportError, downloadFileName } from "./lib/taskExtractor.js";
 import { compactTask, codeTask, copyGaps } from "./lib/compact.js";
 import { liteBody } from "./lib/geometry.js";
+import { dropGgb } from "./lib/ggb.js";
 import { initTabSwitcher, setTabSwitcherEnabled, tabSwitcherStatus } from "./lib/tabSwitcher.js";
 
 const STORAGE_KEY = "testbor_inspector_state_v1";
@@ -225,46 +226,24 @@ async function exportTask(tab) {
 
 // «Копировать задание». «Код (HTML / JSON)» — HTML ровно как в TestBor (сырые записи, keepBlobs:
 // сцены геометрии, SVG, base64 не вырезаны); «Текст» — из лёгкой версии (тексты вместо base64).
-// ---------- накопитель скопированных заданий ----------
-// Каждое удачное «Копировать задание» (попап или кнопка на странице) кладёт копию сюда.
-// Ключ — номер задания (теория — номер + страница): повторное копирование перезаписывает запись.
-const BATCH_KEY = "testbor_batch_v1";
-async function batchGet() {
-  try { return (await chrome.storage.local.get(BATCH_KEY))[BATCH_KEY] || {}; } catch (e) { return {}; }
-}
-async function batchPut(task, text, tab, opts, gaps) {
-  const id = task && task.task && task.task.id;
-  if (id == null) return null;
-  const key = task.theory_page ? `${id}-${task.theory_page}` : String(id);
-  const batch = await batchGet();
-  batch[key] = {
-    key, id: String(id), title: (task.task && task.task.title) || "", type: (task.task && task.task.type) || "", topic: (task.task && task.task.topic) || "",
-    theory: task.theory_page || "", url: (tab && tab.url) || "", format: opts.format === "text" ? "text" : "code",
-    chars: text.length, gaps: gaps || [], savedAt: Date.now(), text
-  };
-  await chrome.storage.local.set({ [BATCH_KEY]: batch });
-  return { key, count: Object.keys(batch).length };
-}
-/** Список без текстов — для попапа. Сначала свежие. */
-async function batchList() {
-  const batch = await batchGet();
-  const items = Object.values(batch).map(({ text, ...rest }) => rest).sort((a, b) => b.savedAt - a.savedAt);
-  return { ok: true, items };
-}
+// Накопитель (0.17.0–0.17.3) убран — удаляем его старые записи из storage, чтобы не занимали место.
+chrome.storage.local.remove("testbor_batch_v1").catch(() => {});
 
 async function copyTask(tab, opts) {
   try {
     const exact = opts.format !== "text";
     const records = exact ? await taskRecords() : await liteRecords(await taskRecords());
-    const { task } = extractTask(records, tab, exact ? { keepBlobs: true } : {});
-    const text = exact ? codeTask(task, opts) : compactTask(task, opts);
-    const gaps = copyGaps(task, opts);
-    let batch = null;
-    // Перевод для ИИ (инструкция сверху) в накопитель не кладём — это не копия задания для проверки.
-    if (!opts.translateTo && opts.batch !== false) {
-      try { batch = await batchPut(task, text, tab, opts, gaps); } catch (e) { console.warn("[TestBor Inspector] batch:", e); }
+    let { task } = extractTask(records, tab, exact ? { keepBlobs: true } : {});
+    // «+ GeoGebra» не отмечено (по умолчанию) — рисунки GeoGebra заменяются заглушкой, рамка остаётся.
+    let ggbDropped = null;
+    if (!opts.ggb) {
+      ggbDropped = { count: 0, chars: 0 };
+      task = dropGgb(task, ggbDropped);
     }
-    return { ok: true, text, batch, gaps };
+    const o = { ...opts, ggbDropped };
+    const text = exact ? codeTask(task, o) : compactTask(task, o);
+    const gaps = copyGaps(task, o);
+    return { ok: true, text, gaps, ggbDropped };
   } catch (e) {
     const err = e instanceof TaskExportError ? e : new TaskExportError("EXTRACTION_FAILED", String(e), e);
     console.error("[TestBor Inspector] copy:", err.code, err.detail || "", err.cause || "");
@@ -505,26 +484,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         : sender && sender.tab ? { id: sender.tab.id, url: sender.tab.url, title: sender.tab.title } : msg.tab || null,
         msg.opts || {}).then(sendResponse);
       return true; // ответ асинхронный
-    }
-    case "BATCH_LIST": {
-      batchList().then(sendResponse);
-      return true;
-    }
-    case "BATCH_ALL": { // все записи с текстами, по порядку добавления
-      batchGet().then((b) => sendResponse({ ok: true, items: Object.values(b).sort((x, y) => x.savedAt - y.savedAt) }));
-      return true;
-    }
-    case "BATCH_REMOVE": {
-      batchGet().then(async (b) => {
-        delete b[msg.key];
-        await chrome.storage.local.set({ [BATCH_KEY]: b });
-        sendResponse(await batchList());
-      });
-      return true;
-    }
-    case "BATCH_CLEAR": {
-      chrome.storage.local.remove(BATCH_KEY).then(() => sendResponse({ ok: true, items: [] }));
-      return true;
     }
     case "TAB_SWITCHER_STATUS": {
       tabSwitcherStatus().then(sendResponse);

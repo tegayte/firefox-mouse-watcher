@@ -443,7 +443,7 @@ function codeLanguage(label, v, opts, notes) {
   const H = (html) => {
     const h0 = ggbReadable(html);
     const h = opts.photos ? photoHtml(h0) : h0;
-    if (/\[ggb (removed|texts)/.test(h)) notes.ggb = true;
+    if (/\[ggb (removed:|texts)/.test(h)) notes.ggb = true;
     if (/\[(geometry|svg texts):/.test(h)) notes.geo = true;
     return h;
   };
@@ -513,7 +513,7 @@ export function translatePrompt(doc, opts) {
 
 /**
  * Чего не хватает в копии: параметры языка не пойманы (взяты с другой вкладки), нет превью языка.
- * -> ["нет превью RU", "параметры UZ с вкладки RU", …] — показывается на кнопке и в накопителе.
+ * -> ["нет превью RU", "параметры UZ с вкладки RU", …] — показывается на кнопке и в попапе.
  */
 export function copyGaps(doc, opts = {}) {
   const gaps = [];
@@ -553,12 +553,17 @@ export function codeTask(doc, opts = {}) {
     for (const th of theoryFor(doc, lang, opts)) {
       L.push(`### ${th.label} · ${label} (HTML)`);
       L.push(fence("html", H(th.html)));
-      if (/\[ggb (removed|texts)/.test(th.html) || /GGBTEXTS:/.test(th.html)) notes.ggb = true;
+      if (/\[ggb (removed:|texts)/.test(th.html) || /GGBTEXTS:/.test(th.html)) notes.ggb = true;
       if (/GEOTEXTS:|SVGTEXTS:/.test(th.html)) notes.geo = true;
     }
   }
   if (notes.ggb) {
     L.push("(В рисунках GeoGebra `data-xml` заменён списком текстов `[ggb texts: …]` — их тоже нужно переводить.)");
+  }
+  const ggbOff = (L.join("\n").match(/\[ggb removed\]/g) || []).length;
+  if (ggbOff) {
+    L.push(`(GeoGebra не скопирован: ${ggbOff} шт. — в \`data-xml\` заглушка \`[ggb removed]\`, тег и остальной HTML на месте. ` +
+      "Эти рисунки не переводить и не трогать. Нужен сам GeoGebra — отметьте «+ GeoGebra» и скопируйте заново.)");
   }
   if (notes.geo) {
     L.push("(В рисунках `data-geometry-scene` / `src` заменены списком текстов `[geometry: …]` / `[svg texts: …]`.)");

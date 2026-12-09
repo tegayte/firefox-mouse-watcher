@@ -144,6 +144,7 @@ const taskEls = {
   optPreview: document.getElementById("optPreview"),
   optTheory: document.getElementById("optTheory"),
   optPhotos: document.getElementById("optPhotos"),
+  optGgb: document.getElementById("optGgb"),
   fmtCode: document.getElementById("fmtCode"),
   fmtText: document.getElementById("fmtText"),
   langs: document.getElementById("langOpts"),
@@ -161,7 +162,7 @@ function applyFormatUi() {
 }
 function savePrefs() {
   chrome.storage.local.set({ [PREFS_KEY]: { format: copyFormat, preview: taskEls.optPreview.checked,
-    theory: taskEls.optTheory.checked, photos: taskEls.optPhotos.checked, langsOff, translateTo: taskEls.translate.value } }).catch(() => {});
+    theory: taskEls.optTheory.checked, photos: taskEls.optPhotos.checked, ggb: taskEls.optGgb.checked, langsOff, translateTo: taskEls.translate.value } }).catch(() => {});
 }
 (async () => {
   try {
@@ -172,20 +173,21 @@ function savePrefs() {
       taskEls.optPreview.checked = !!p.preview;
       taskEls.optTheory.checked = !!p.theory;
       taskEls.optPhotos.checked = !!p.photos;
+      taskEls.optGgb.checked = !!p.ggb; // по умолчанию GeoGebra не берём
       langsOff = Array.isArray(p.langsOff) ? p.langsOff : [];
-      taskEls.translate.value = p.translateTo || "";
+      taskEls.translate.value = p.translateTo === "UZ" || p.translateTo === "RU" ? p.translateTo : "";
     }
   } catch (e) { /* не критично */ }
   applyFormatUi();
 })();
 taskEls.fmtCode.addEventListener("click", () => { copyFormat = "code"; applyFormatUi(); savePrefs(); });
 taskEls.fmtText.addEventListener("click", () => { copyFormat = "text"; applyFormatUi(); savePrefs(); });
-[taskEls.optPreview, taskEls.optTheory, taskEls.optPhotos, taskEls.translate].forEach((el) => el.addEventListener("change", savePrefs));
-// Галочки языков: строятся по языкам открытого задания (УЗ, РУ, EN, …).
-const LANG_NAMES = { UZ: "УЗ", RU: "РУ", EN: "EN" };
+[taskEls.optPreview, taskEls.optTheory, taskEls.optPhotos, taskEls.optGgb, taskEls.translate].forEach((el) => el.addEventListener("change", savePrefs));
+// Галочки языков: строятся по языкам открытого задания (УЗ, РУ). Английский не показывается и не копируется.
+const LANG_NAMES = { UZ: "УЗ", RU: "РУ" };
 function renderLangs(languages) {
   taskEls.langs.textContent = "";
-  for (const code of languages || []) {
+  for (const code of (languages || []).filter((c) => c !== "EN")) {
     const label = document.createElement("label");
     const box = document.createElement("input");
     box.type = "checkbox";
@@ -379,7 +381,7 @@ taskEls.copy.addEventListener("click", async (ev) => {
     const resp = await send("COPY_TASK", {
       tab: tab ? { id: tab.id, url: tab.url, title: tab.title } : null,
       opts: { format: copyFormat, preview: taskEls.optPreview.checked, theory: taskEls.optTheory.checked,
-        photos: taskEls.optPhotos.checked, languages,
+        photos: taskEls.optPhotos.checked, ggb: taskEls.optGgb.checked, languages,
         translateTo: copyFormat === "code" ? taskEls.translate.value : "" }
     });
     if (!resp || !resp.ok) {
@@ -388,12 +390,12 @@ taskEls.copy.addEventListener("click", async (ev) => {
     }
     text = resp.text;
     gapsNote = resp.gaps && resp.gaps.length ? ` ⚠ ${resp.gaps.join(", ")}` : "";
+    if (resp.ggbDropped && resp.ggbDropped.count) gapsNote = " · без GeoGebra" + gapsNote;
   }
   if (!(await copyText(text))) {
     taskEls.status.textContent = "Не удалось скопировать.";
     return;
   }
-  refreshBatch();
   const n = (x) => x.toLocaleString("ru-RU");
   taskEls.status.textContent = kind
     ? `Скопировано (${kind}): ${n(text.length)} симв.`
@@ -401,80 +403,6 @@ taskEls.copy.addEventListener("click", async (ev) => {
 });
 
 
-
-// ---------- Накопитель скопированных заданий ----------
-// Записи кладёт background при каждом удачном «Копировать задание» (ключ — номер задания).
-const batchEls = { count: document.getElementById("batchCount"), list: document.getElementById("batchList"),
-  zip: document.getElementById("btnBatchZip"), copy: document.getElementById("btnBatchCopy"),
-  clear: document.getElementById("btnBatchClear"), status: document.getElementById("batchStatus") };
-const batchName = (it) => `№ ${it.id}${it.theory ? ` · ${it.theory}` : ""}${it.title ? ` · ${it.title}` : it.topic ? ` · ${it.topic}` : ""}`;
-const batchTime = (t) => new Date(t).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-function renderBatch(items) {
-  items = items || [];
-  batchEls.count.textContent = String(items.length);
-  batchEls.list.textContent = "";
-  for (const it of items) {
-    const li = document.createElement("li");
-    const name = document.createElement("span");
-    name.className = "b-name"; name.textContent = batchName(it); name.title = it.url || "";
-    const meta = document.createElement("span");
-    meta.className = "b-meta"; meta.textContent = `${it.gaps && it.gaps.length ? "⚠ " : ""}${batchTime(it.savedAt)} · ${it.format === "text" ? "текст" : "код"}`;
-    if (it.gaps && it.gaps.length) meta.title = it.gaps.join(", ");
-    const del = document.createElement("button");
-    del.textContent = "×"; del.title = "Убрать из накопителя";
-    del.addEventListener("click", async () => renderBatch((await send("BATCH_REMOVE", { key: it.key })).items));
-    li.append(name, meta, del);
-    batchEls.list.appendChild(li);
-  }
-  batchEls.zip.disabled = batchEls.copy.disabled = batchEls.clear.disabled = !items.length;
-}
-async function refreshBatch() {
-  try { const r = await send("BATCH_LIST"); renderBatch(r && r.items); } catch (e) { renderBatch([]); }
-}
-refreshBatch();
-function batchIndex(items) {
-  return ["# Накопитель TestBor Inspector", "", `Заданий: ${items.length}. Выгружено: ${new Date().toLocaleString("ru-RU")}.`, "",
-    ...items.map((it, i) => `${i + 1}. ${batchName(it)} — \`${it.key}.md\`${it.url ? ` — ${it.url}` : ""}${it.gaps && it.gaps.length ? ` — ⚠ ${it.gaps.join(", ")}` : ""}`)].join("\n");
-}
-batchEls.zip.addEventListener("click", async () => {
-  batchEls.status.textContent = "Собираю…";
-  try {
-    const { items } = await send("BATCH_ALL");
-    if (!items || !items.length) { batchEls.status.textContent = "Накопитель пуст."; return; }
-    const zip = new JSZip();
-    const root = zip.folder("testbor-batch");
-    root.file("index.md", batchIndex(items));
-    for (const it of items) root.file(`${it.key}.md`, it.text);
-    const blob = await zip.generateAsync({ type: "blob" });
-    const url = URL.createObjectURL(blob);
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-    const filename = `testbor-batch-${stamp}-${items.length}.zip`;
-    await chrome.downloads.download({ url, filename, saveAs: false });
-    batchEls.status.textContent = `Готово: ${filename}`;
-  } catch (e) {
-    batchEls.status.textContent = `Ошибка: ${e}`;
-  }
-});
-batchEls.copy.addEventListener("click", async () => {
-  const { items } = await send("BATCH_ALL");
-  if (!items || !items.length) { batchEls.status.textContent = "Накопитель пуст."; return; }
-  const text = items.map((it) => `=== задание ${it.key} ===\n${it.text}`).join("\n\n");
-  batchEls.status.textContent = (await copyText(text))
-    ? `Скопировано заданий: ${items.length} (${text.length.toLocaleString("ru-RU")} симв.)` : "Не удалось скопировать.";
-});
-batchEls.clear.addEventListener("click", async () => {
-  // Двойное нажатие вместо confirm(): попап закрывается от системных диалогов.
-  if (batchEls.clear.dataset.armed !== "1") {
-    batchEls.clear.dataset.armed = "1";
-    batchEls.clear.textContent = "Точно очистить?";
-    setTimeout(() => { batchEls.clear.dataset.armed = ""; batchEls.clear.textContent = "Очистить"; }, 3000);
-    return;
-  }
-  batchEls.clear.dataset.armed = "";
-  batchEls.clear.textContent = "Очистить";
-  renderBatch((await send("BATCH_CLEAR")).items);
-  batchEls.status.textContent = "Накопитель очищен.";
-});
 
 // ---------- Отладка: структура окна «Параметры шаблона» ----------
 // Нужна, если авто-вставка IF_ELSE не находит поля: скелет окна (теги, роли, подписи, БЕЗ введённых значений)

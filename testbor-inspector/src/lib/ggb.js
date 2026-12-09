@@ -97,3 +97,44 @@ export async function replaceGgbBlobs(str, cache = new Map()) {
   }
   return str.replace(DATA_XML_RE, (m, head, b64) => (repl.get(b64) ? head + repl.get(b64) : m));
 }
+
+// ---- галочка «+ GeoGebra» снята: рисунки GeoGebra не копируем ----
+// Рисунок находится сам: <img> с data-xml или alt="geogebra". Вместо base64 в data-xml ставится заглушка,
+// сам тег (размеры, стиль, src-ссылка) и весь HTML вокруг остаются — рамка задания та же, только без GeoGebra.
+// Заглушку `[ggb removed]` узнаёт проверка «Вставить в редактор» и не даёт затереть ею настоящий рисунок.
+export const GGB_PLACEHOLDER = "[ggb removed]";
+const GGB_DATA_XML_RE = /(data-xml\s*=\s*\\?["'])(?:[A-Za-z0-9+/=]{200,}|GGBTEXTS:[^"'\\]*)/g;
+const IMG_TAG_RE = /<img\b[^>]*>/gi;
+const IMG_DATA_URI_RE = /data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g;
+
+function dropGgbString(s, stat) {
+  if (typeof s !== "string" || !/data-xml|geogebra/i.test(s)) return s;
+  return s
+    .replace(IMG_TAG_RE, (tag) => {
+      if (!/\bdata-xml\s*=/i.test(tag) && !/\balt\s*=\s*\\?["']?geogebra/i.test(tag)) return tag;
+      stat.count++;
+      const t = tag
+        .replace(/(\bdata-xml\s*=\s*)(["'])[^"']*\2/i, (m, head, q) => `${head}${q}${GGB_PLACEHOLDER}${q}`)
+        .replace(IMG_DATA_URI_RE, "[ggb image removed]");
+      stat.chars += tag.length - t.length;
+      return t;
+    })
+    // data-xml вне <img> или в экранированном JSON (\"…\") — тоже заглушка
+    .replace(GGB_DATA_XML_RE, (m, head) => {
+      stat.count++;
+      stat.chars += m.length - head.length - GGB_PLACEHOLDER.length;
+      return head + GGB_PLACEHOLDER;
+    });
+}
+
+/** Глубокая копия значения (документ задания), в которой все рисунки GeoGebra заменены заглушкой. */
+export function dropGgb(value, stat = { count: 0, chars: 0 }) {
+  if (typeof value === "string") return dropGgbString(value, stat);
+  if (Array.isArray(value)) return value.map((v) => dropGgb(v, stat));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = dropGgb(v, stat);
+    return out;
+  }
+  return value;
+}

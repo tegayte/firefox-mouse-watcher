@@ -562,7 +562,7 @@
 </style>
 <div class="pills"><span class="grip" id="grip" title="Перетащить кнопки (место запоминается; двойной клик — снова авто: справа, левее «Параметров шаблона»)">⠿</span><button class="pill" id="copy" title="TestBor Inspector: скопировать задание (как «Копировать задание» в попапе, с теми же настройками)">📄 Копировать задание</button>
 <button class="pill" id="open" title="TestBor Inspector: вставить переведённое задание в поля редактора">⤓ Вставить в редактор</button></div>
-<label class="auto" title="Когда вы нажимаете «Превью», задание само копируется (вместе с превью) и попадает в накопитель"><input type="checkbox" id="auto"> автокопия после превью</label>
+<label class="auto" title="Когда вы нажимаете «Превью», задание само копируется (вместе с превью)"><input type="checkbox" id="auto"> автокопия после превью</label>
 <textarea id="lastCopy" hidden readonly></textarea>
 <div class="panel" id="panel" hidden>
   <div class="head"><b>Вставить в редактор</b><button class="x" id="close" title="Свернуть">×</button></div>
@@ -625,7 +625,7 @@
         try {
           const p = (await chrome.storage.local.get(COPY_PREFS_KEY))[COPY_PREFS_KEY];
           if (p) opts = { format: p.format === "text" ? "text" : "code", theory: !!p.theory,
-            photos: !!p.photos, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
+            photos: !!p.photos, ggb: !!p.ggb, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
         } catch (e) { /* настройки не обязательны */ }
         opts.preview = true; // превью — подсказка для ИИ, с кнопки на странице всегда вместе с ним
         const r = await chrome.runtime.sendMessage({ __testborInspector: true, cmd: "COPY_TASK",
@@ -637,10 +637,10 @@
         host.dataset.gaps = (r.gaps || []).join(", ");
         let ok = true;
         try { await navigator.clipboard.writeText(r.text); } catch (e) { ok = false; }
-        const inBatch = r.batch ? ` · в накопителе ${r.batch.count}` : "";
+        const ggb = r.ggbDropped && r.ggbDropped.count ? " · без GeoGebra" : "";
         const gaps = r.gaps && r.gaps.length ? ` · ⚠ ${r.gaps.join(", ")}` : "";
         els.copy.textContent = (auto ? "✓ После превью: " : "✓ ")
-          + (ok ? `скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "в накопителе, буфер недоступен") + inBatch + gaps;
+          + (ok ? `скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "собрал, но буфер недоступен") + ggb + gaps;
       } catch (e) {
         els.copy.textContent = `✗ ${e.message}`.slice(0, 90);
       }

@@ -225,7 +225,7 @@
   // templateOptions приходят на языке заголовка Accept-Language. Страница задания грузит getQuestion
   // только на языке интерфейса сайта (ru), а параметры UZ/EN сайт запрашивает (GetTemplateOptions)
   // лишь когда в редакторе открывают «Параметры» на вкладке этого языка. Поэтому, увидев getQuestion
-  // с templateOptions, сами делаем тот же запрос, что и сайт, для UZ и RU (и других языков задания)
+  // с templateOptions, сами делаем тот же запрос, что и сайт, для UZ и RU (и других языков задания, кроме EN)
   // с теми же заголовками авторизации. Запрос идёт через перехваченный fetch — ответ попадает в буфер
   // как обычный. Только чтение; каждый язык каждого задания — один раз за загрузку страницы.
   const TEMPLATE_OPTIONS_QUERY = `
@@ -263,6 +263,7 @@
     if (own) optionsRequested.add(`${qid}|${own}`);
     const langs = new Set(["UZ", "RU"]);
     for (const m of responseBody.matchAll(/"language"\s*:\s*"([A-Za-z]{2})"/g)) langs.add(m[1].toUpperCase());
+    langs.delete("EN"); // английский не нужен — его параметры не запрашиваем
     const todo = [...langs].filter((l) => !optionsRequested.has(`${qid}|${l}`));
     if (!todo.length) return;
     todo.forEach((l) => optionsRequested.add(`${qid}|${l}`));
