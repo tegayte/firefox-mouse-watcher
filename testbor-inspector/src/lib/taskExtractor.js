@@ -339,6 +339,10 @@ function checklist(doc) {
 // queries the page makes itself (GetRemember / GetExample, content: [{key: "UZ", value: html}, ...]).
 // Matched by id only (ids are global), so a response captured on the preview page still counts.
 
+// Английский не нужен: версии, параметры, превью и теория EN не попадают ни в экспорт, ни в копию.
+export const DROPPED_LANGS = new Set(["en"]);
+const keptLang = (l) => !DROPPED_LANGS.has(String(l || "").slice(0, 2).toLowerCase());
+
 const THEORY_KINDS = [
   { kind: "remember", field: "remember", dataKey: "getRemember" },
   { kind: "example", field: "example", dataKey: "getExample" }
@@ -353,6 +357,7 @@ function theoryVersions(obj) {
   for (const c of Array.isArray(obj.content) ? obj.content : []) {
     if (!c || !c.key) continue;
     const lang = String(c.key).toLowerCase();
+    if (!keptLang(lang)) continue;
     const t = htmlToText(c.value);
     versions[lang] = {
       text: t.text,
@@ -467,7 +472,7 @@ export function extractTask(records, currentTab, options = {}) {
     const languages = {};
     for (const p of problems) {
       const lang = String(p.language || "").toLowerCase();
-      if (lang) languages[lang] = stripPersonal(normalizeLanguage(p));
+      if (lang && keptLang(lang)) languages[lang] = stripPersonal(normalizeLanguage(p));
     }
 
     const optionsRaw = Array.isArray(q.templateOptions) ? q.templateOptions : [];
@@ -485,7 +490,7 @@ export function extractTask(records, currentTab, options = {}) {
       if (!gq || !Array.isArray(gq.templateOptions)) continue;
       if ((gq.id != null ? Number(gq.id) : Number(r.variables.questionId)) !== questionId) continue;
       const lang = String(acceptLanguage(r) || "?").slice(0, 2).toLowerCase();
-      optsByLang[lang] = gq.templateOptions;
+      if (keptLang(lang)) optsByLang[lang] = gq.templateOptions;
     }
 
     const { theory, recs: theoryRecs } = theoryOf(parsed, q);
@@ -498,7 +503,10 @@ export function extractTask(records, currentTab, options = {}) {
     const related = parsed.filter((r) => inTab(r) && r !== src && r !== topicRec && Number(r.variables.questionId) === questionId);
     const renders = related.filter((r) => renderOf(r)).sort((a, b) => a.time - b.time);
     const lastRender = {};
-    for (const r of renders) lastRender[String(r.variables.language || renderOf(r).language || "?").toLowerCase()] = r;
+    for (const r of renders) {
+      const lang = String(r.variables.language || renderOf(r).language || "?").toLowerCase();
+      if (keptLang(lang)) lastRender[lang] = r;
+    }
     const mutationsAfter = (t) => related.some((r) => r.operationType === "mutation" && r.time > t && !r.errors);
     const preview = Object.entries(lastRender).map(([lang, r]) => {
       const n = stripPersonal(normalizeLanguage(renderOf(r)));

@@ -45,7 +45,7 @@
     let skipLang = false;    // внутри превью — до следующего языка
     let buf = [];
     const cur = () => {
-      if (!langs[lang]) { langs[lang] = { condition: null, variants: null, explanation: null, params: null, paramsFrom: null, errors: [] }; order.push(lang); }
+      if (!langs[lang]) { langs[lang] = { condition: null, variants: null, explanation: null, params: null, paramsFrom: null, answerKey: null, errors: [] }; order.push(lang); }
       return langs[lang];
     };
     const flush = () => {
@@ -65,6 +65,10 @@
           const from = sectionTitle.match(/с вкладки\s+([A-Za-z]{2})/i);
           L.paramsFrom = from ? from[1].toUpperCase() : null;
         } catch (e) { L.errors.push(`Параметры: JSON не читается (${e.message})`); }
+      } else if (section === "answerKey") {
+        // «Ключ ответа (JSON)» не вставляется (окна для него нет), но нужен для напоминания после вставки
+        const i = body.indexOf("{"), j = body.lastIndexOf("}");
+        try { L.answerKey = JSON.parse(body.slice(i, j + 1)); } catch (e) { /* не обязателен */ }
       } else if (section === "variants") {
         const parts = body.split(/<!--\s*(?:вариант|variant)\s*\d+[^>]*-->/i).map((x) => x.trim()).filter(Boolean);
         L.variants = parts.length ? parts : [body];
@@ -83,6 +87,7 @@
       const lm = h.match(/^(UZ|RU|EN|TR|KZ|KK|TJ|KY)\b/);
       if (lm) { lang = lm[1].toUpperCase(); skipLang = false; continue; }
       if (/превью|preview/i.test(h)) { skipLang = true; continue; }
+      if (!skipLang && /^ключ ответа/i.test(h)) { section = "answerKey"; continue; }
       if (skipLang || /remember|example|ключ|answer|замечани|notes?\b/i.test(h)) continue;
       for (const [re, sec] of SECTION) if (re.test(h)) { section = sec; break; }
     }
@@ -397,6 +402,25 @@
     return { buttons: edits, why: edits.length ? "" : `в блоке «Варианты» не узнал иконку ✎ (иконок без подписи: ${btns.length})` };
   }
 
+  // Поля ответа {{response}}: при «HTML-код» → «Применить» редактор TestBor пересоздаёт их из HTML, и настройки
+  // ответа (значение, способ проверки «Equivalent value / answer», альтернативы) сбрасываются. Расширение
+  // эти настройки не заполняет (окно ответа ещё не изучено), поэтому после вставки выводит их список.
+  const EVAL_RU = { EQUIVALENT_VALUE: "Equivalent value", EQUIVALENT_ANSWER: "Equivalent answer" };
+  function answersReminder(L, want, log) {
+    const html = [want.has("condition") ? L.condition : "", want.has("explanation") ? L.explanation : ""].join("\n");
+    if (!/\{\{\s*response\d*\s*\}\}/.test(html)) return;
+    const answers = L.answerKey && Array.isArray(L.answerKey.answers) ? L.answerKey.answers : null;
+    if (!answers || !answers.length) {
+      log("⚠ В заявлении есть поля ответа {{response}} — проверьте ответы: после вставки HTML редактор может сбросить их настройки.", true);
+      return;
+    }
+    const line = (a, i) => {
+      const alt = Array.isArray(a.alternatives) && a.alternatives.length ? `; альтернативы: ${a.alternatives.map((x) => (x && typeof x === "object" ? x.value ?? JSON.stringify(x) : x)).join(", ")}` : "";
+      return `  ${i + 1}) ${a.value ?? "?"} — ${EVAL_RU[a.evaluationMethod] || a.evaluationMethod || "способ?"}${alt}`;
+    };
+    log(["⚠ Проверьте ответы: после вставки HTML редактор мог сбросить их. Было в копии:", ...answers.map(line)].join("\n"), true);
+  }
+
   async function fillFields(data, want, log) {
     // поля с кнопкой «Редактировать»: роль по названию строки ДО нажатия — Remember, «Подпись» и прочее не открываются
     const targets = [];
@@ -488,7 +512,8 @@
 
   // ---------- панель ----------
   const isEditPage = () => /\/builder\/[\w-]+\/\d+\/edit(?:[/?#]|$)/.test(location.pathname + location.search);
-  const isTaskPage = () => /\/builder\/[\w-]+\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
+  // Кнопка «Копировать» — на странице задания и на страницах Remember / Example темы (…/topic/remember/<id>).
+  const isTaskPage = () => /\/(?:builder\/[\w-]+|topic\/(?:remember|example))\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
   const K_YO = "testbor_paste_fix_yo_v1";
   const K_AUTO = "testbor_copy_after_preview_v1";
   const K_POS = "testbor_paste_pos_v2"; // {right, bottom}, если вы перетащили кнопки; иначе — авто
@@ -562,7 +587,7 @@
 </style>
 <div class="pills"><span class="grip" id="grip" title="Перетащить кнопки (место запоминается; двойной клик — снова авто: справа, левее «Параметров шаблона»)">⠿</span><button class="pill" id="copy" title="TestBor Inspector: скопировать задание (как «Копировать задание» в попапе, с теми же настройками)">📄 Копировать задание</button>
 <button class="pill" id="open" title="TestBor Inspector: вставить переведённое задание в поля редактора">⤓ Вставить в редактор</button></div>
-<label class="auto" title="Когда вы нажимаете «Превью», задание само копируется (вместе с превью) и попадает в накопитель"><input type="checkbox" id="auto"> автокопия после превью</label>
+<label class="auto" title="Когда вы нажимаете «Превью», задание само копируется (вместе с превью)"><input type="checkbox" id="auto"> автокопия после превью</label>
 <textarea id="lastCopy" hidden readonly></textarea>
 <div class="panel" id="panel" hidden>
   <div class="head"><b>Вставить в редактор</b><button class="x" id="close" title="Свернуть">×</button></div>
@@ -621,26 +646,26 @@
       els.copy.disabled = true;
       els.copy.textContent = "Собираю…";
       try {
-        let opts = { format: "code" };
+        let opts = { format: "code", photos: true, ggb: false }; // по умолчанию фото и GeoGebra — заглушки
         try {
           const p = (await chrome.storage.local.get(COPY_PREFS_KEY))[COPY_PREFS_KEY];
           if (p) opts = { format: p.format === "text" ? "text" : "code", theory: !!p.theory,
-            photos: !!p.photos, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
+            photos: !p.media, ggb: !!p.media, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
         } catch (e) { /* настройки не обязательны */ }
         opts.preview = true; // превью — подсказка для ИИ, с кнопки на странице всегда вместе с ним
         const r = await chrome.runtime.sendMessage({ __testborInspector: true, cmd: "COPY_TASK",
           tab: { url: location.href, title: document.title }, opts });
         if (!r || !r.ok || !r.text) throw new Error((r && r.message) || "Задание не найдено. Обновите страницу (F5) и повторите.");
         els.lastCopy.value = r.text;
-        const id = (location.pathname.match(/\/builder\/[\w-]+\/(\d+)/) || [])[1] || "?";
+        const id = (location.pathname.match(/\/(?:builder\/[\w-]+|topic\/(?:remember|example))\/(\d+)/) || [])[1] || "?";
         host.dataset.copied = `${id}|${r.text.length}|${Date.now()}`;
         host.dataset.gaps = (r.gaps || []).join(", ");
         let ok = true;
         try { await navigator.clipboard.writeText(r.text); } catch (e) { ok = false; }
-        const inBatch = r.batch ? ` · в накопителе ${r.batch.count}` : "";
+        const ggb = r.ggbDropped && r.ggbDropped.count ? " · без фото и GeoGebra" : "";
         const gaps = r.gaps && r.gaps.length ? ` · ⚠ ${r.gaps.join(", ")}` : "";
         els.copy.textContent = (auto ? "✓ После превью: " : "✓ ")
-          + (ok ? `скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "в накопителе, буфер недоступен") + inBatch + gaps;
+          + (ok ? `скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "собрал, но буфер недоступен") + ggb + gaps;
       } catch (e) {
         els.copy.textContent = `✗ ${e.message}`.slice(0, 90);
       }
@@ -728,6 +753,7 @@
         if (fieldsWanted.length) {
           const n = await fillFields(L, want, log);
           log(`Полей вставлено: ${n}.`);
+          answersReminder(L, want, log);
         }
         if (want.has("params")) await fillParams(L.params, log);
         log("Готово. Проверьте поля и нажмите «Сохранить черновик» (или «Отправить на утверждение»).");

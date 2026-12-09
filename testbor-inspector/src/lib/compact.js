@@ -63,7 +63,7 @@ function convert(nodes, ctx) {
         const svg = decodeSvgMarker(c.attrs.src);
         if (geo) { ctx.geo++; buf += ` [Геометрия: ${formatScene(geo)}] `; continue; }
         if (svg) { ctx.geo++; buf += ` [рисунок: ${formatSvg(svg)}] `; continue; }
-        if (c.attrs["data-xml"] !== undefined || /geogebra/i.test(c.attrs.alt || "")) { ctx.ggb++; const gt = decodeMarker(c.attrs["data-xml"]); buf += gt ? ` [GeoGebra: ${formatTexts(gt)}] ` : ` ${GGB} `; }
+        if (c.attrs["data-xml"] !== undefined || c.attrs["data-geometry-scene"] !== undefined || /geogebra|geometry/i.test(c.attrs.alt || "")) { ctx.ggb++; const gt = decodeMarker(c.attrs["data-xml"]); buf += gt ? ` [GeoGebra: ${formatTexts(gt)}] ` : ` ${GGB} `; }
         else { ctx.photos++; buf += ` ${c.attrs.alt ? `[фото: ${c.attrs.alt}]` : PHOTO} `; }
         continue;
       }
@@ -368,14 +368,11 @@ export function compactTask(doc, opts = {}) {
 // Каждое поле — отдельный блок ```html (в том виде, как хранит TestBor), ответы и параметры — ```json.
 // Встроенные GeoGebra/base64 уже вырезаны в extractTask (иначе блок весил бы мегабайты).
 
-const IMG_SRC_RE = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])https?:\/\/[^"']*\2/gi;
-
-const AUDIO_SRC_RE = /(<audio\b[^>]*?\bsrc\s*=\s*)(["'])https?:\/\/[^"']*\2/gi;
+// Адреса картинок (ссылки CDN и встроенные data:…;base64) → [фото]. Аудио не трогаем: оно лёгкое и нужно.
+const IMG_SRC_RE = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])(?:https?:\/\/|data:)[^"']*\2/gi;
 
 function photoHtml(html) {
-  return String(html || "")
-    .replace(IMG_SRC_RE, (m, head, q) => `${head}${q}[фото]${q}`)
-    .replace(AUDIO_SRC_RE, (m, head, q) => `${head}${q}[аудио]${q}`);
+  return String(html || "").replace(IMG_SRC_RE, (m, head, q) => `${head}${q}[фото]${q}`);
 }
 
 function fence(lang, body) {
@@ -443,7 +440,7 @@ function codeLanguage(label, v, opts, notes) {
   const H = (html) => {
     const h0 = ggbReadable(html);
     const h = opts.photos ? photoHtml(h0) : h0;
-    if (/\[ggb (removed|texts)/.test(h)) notes.ggb = true;
+    if (/\[ggb (removed:|texts)/.test(h)) notes.ggb = true;
     if (/\[(geometry|svg texts):/.test(h)) notes.geo = true;
     return h;
   };
@@ -513,7 +510,7 @@ export function translatePrompt(doc, opts) {
 
 /**
  * Чего не хватает в копии: параметры языка не пойманы (взяты с другой вкладки), нет превью языка.
- * -> ["нет превью RU", "параметры UZ с вкладки RU", …] — показывается на кнопке и в накопителе.
+ * -> ["нет превью RU", "параметры UZ с вкладки RU", …] — показывается на кнопке и в попапе.
  */
 export function copyGaps(doc, opts = {}) {
   const gaps = [];
@@ -553,12 +550,17 @@ export function codeTask(doc, opts = {}) {
     for (const th of theoryFor(doc, lang, opts)) {
       L.push(`### ${th.label} · ${label} (HTML)`);
       L.push(fence("html", H(th.html)));
-      if (/\[ggb (removed|texts)/.test(th.html) || /GGBTEXTS:/.test(th.html)) notes.ggb = true;
+      if (/\[ggb (removed:|texts)/.test(th.html) || /GGBTEXTS:/.test(th.html)) notes.ggb = true;
       if (/GEOTEXTS:|SVGTEXTS:/.test(th.html)) notes.geo = true;
     }
   }
   if (notes.ggb) {
     L.push("(В рисунках GeoGebra `data-xml` заменён списком текстов `[ggb texts: …]` — их тоже нужно переводить.)");
+  }
+  const ggbOff = (L.join("\n").match(/<img\b[^>]*\[ggb removed\][^>]*>/g) || []).length;
+  if (ggbOff) {
+    L.push(`(Рисунки GeoGebra/геометрии не скопированы: ${ggbOff} шт. — вместо base64 в src / data-geometry-scene / data-xml заглушка \`[ggb removed]\`, тег <img> с размерами и остальной HTML на месте. ` +
+      "Эти теги не переводить и не трогать. Нужны сами рисунки — отметьте «+ фото и GeoGebra» и скопируйте заново.)");
   }
   if (notes.geo) {
     L.push("(В рисунках `data-geometry-scene` / `src` заменены списком текстов `[geometry: …]` / `[svg texts: …]`.)");

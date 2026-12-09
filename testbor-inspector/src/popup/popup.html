@@ -32,30 +32,14 @@
       <button id="fmtText" class="seg-btn" title="Читаемый текст: формулы ⟦…⟧, картинки маркерами">Текст</button>
     </div>
     <div class="opts translate"><label title="Добавить сверху инструкцию для ИИ: перевести на выбранный язык и вернуть ответ блоками для «⤓ Вставить в редактор» (только для «Код»)">Перевод для ИИ:
-      <select id="optTranslate"><option value="">нет</option><option value="UZ">→ UZ</option><option value="RU">→ RU</option><option value="EN">→ EN</option></select></label></div>
+      <select id="optTranslate"><option value="">нет</option><option value="UZ">→ UZ</option><option value="RU">→ RU</option></select></label></div>
     <div id="langOpts" class="opts langs" title="Какие языки копировать: каждый — полный блок (поля, параметры, превью, теория)"></div>
     <div class="opts">
       <label><input type="checkbox" id="optPreview"> + превью</label>
       <label><input type="checkbox" id="optTheory"> + теория</label>
-      <label title="Ссылки на картинки и аудио заменяются на [фото] и [аудио]"><input type="checkbox" id="optPhotos"> ссылки → [фото]</label>
+      <label title="Снята (по умолчанию): адреса фото → [фото], рисунки GeoGebra/геометрии → заглушка [ggb removed]; теги и HTML вокруг остаются, копия в разы короче. Аудио не трогается. Стоит — фото и рисунки копируются целиком"><input type="checkbox" id="optMedia"> + фото и GeoGebra</label>
     </div>
     <div id="taskActionStatus"></div>
-  </section>
-
-  <section id="batchSection" class="card">
-    <div class="card-head">
-      <span class="task-title">Накопитель: <span id="batchCount">0</span></span>
-      <span class="batch-hint" title="Каждое «Копировать задание» добавляет задание сюда; повторное копирование того же задания заменяет запись">по номеру задания</span>
-    </div>
-    <ul id="batchList"></ul>
-    <div class="btn-row">
-      <button id="btnBatchZip" class="btn" title="ZIP: по файлу NNNNNN.md на задание + index.md">Выгрузить все (ZIP)</button>
-      <button id="btnBatchCopy" class="btn" title="Все задания одним текстом с разделителями — для вставки в чат">Скопировать пачку</button>
-    </div>
-    <div class="btn-row">
-      <button id="btnBatchClear" class="btn btn-danger">Очистить</button>
-    </div>
-    <div id="batchStatus"></div>
   </section>
 
   <section id="tabSwitcherSection" class="card" hidden>
