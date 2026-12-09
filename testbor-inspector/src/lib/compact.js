@@ -63,7 +63,7 @@ function convert(nodes, ctx) {
         const svg = decodeSvgMarker(c.attrs.src);
         if (geo) { ctx.geo++; buf += ` [Геометрия: ${formatScene(geo)}] `; continue; }
         if (svg) { ctx.geo++; buf += ` [рисунок: ${formatSvg(svg)}] `; continue; }
-        if (c.attrs["data-xml"] !== undefined || /geogebra/i.test(c.attrs.alt || "")) { ctx.ggb++; const gt = decodeMarker(c.attrs["data-xml"]); buf += gt ? ` [GeoGebra: ${formatTexts(gt)}] ` : ` ${GGB} `; }
+        if (c.attrs["data-xml"] !== undefined || c.attrs["data-geometry-scene"] !== undefined || /geogebra|geometry/i.test(c.attrs.alt || "")) { ctx.ggb++; const gt = decodeMarker(c.attrs["data-xml"]); buf += gt ? ` [GeoGebra: ${formatTexts(gt)}] ` : ` ${GGB} `; }
         else { ctx.photos++; buf += ` ${c.attrs.alt ? `[фото: ${c.attrs.alt}]` : PHOTO} `; }
         continue;
       }
@@ -560,10 +560,10 @@ export function codeTask(doc, opts = {}) {
   if (notes.ggb) {
     L.push("(В рисунках GeoGebra `data-xml` заменён списком текстов `[ggb texts: …]` — их тоже нужно переводить.)");
   }
-  const ggbOff = (L.join("\n").match(/\[ggb removed\]/g) || []).length;
+  const ggbOff = (L.join("\n").match(/<img\b[^>]*\[ggb removed\][^>]*>/g) || []).length;
   if (ggbOff) {
-    L.push(`(GeoGebra не скопирован: ${ggbOff} шт. — в \`data-xml\` заглушка \`[ggb removed]\`, тег и остальной HTML на месте. ` +
-      "Эти рисунки не переводить и не трогать. Нужен сам GeoGebra — отметьте «+ GeoGebra» и скопируйте заново.)");
+    L.push(`(Рисунки GeoGebra/геометрии не скопированы: ${ggbOff} шт. — вместо base64 в src / data-geometry-scene / data-xml заглушка \`[ggb removed]\`, тег <img> с размерами и остальной HTML на месте. ` +
+      "Эти теги не переводить и не трогать. Нужны сами рисунки — отметьте «+ GeoGebra» и скопируйте заново.)");
   }
   if (notes.geo) {
     L.push("(В рисунках `data-geometry-scene` / `src` заменены списком текстов `[geometry: …]` / `[svg texts: …]`.)");
