@@ -512,7 +512,8 @@
 
   // ---------- панель ----------
   const isEditPage = () => /\/builder\/[\w-]+\/\d+\/edit(?:[/?#]|$)/.test(location.pathname + location.search);
-  const isTaskPage = () => /\/builder\/[\w-]+\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
+  // Кнопка «Копировать» — на странице задания и на страницах Remember / Example темы (…/topic/remember/<id>).
+  const isTaskPage = () => /\/(?:builder\/[\w-]+|topic\/(?:remember|example))\/\d+(?:[/?#]|$)/.test(location.pathname + location.search);
   const K_YO = "testbor_paste_fix_yo_v1";
   const K_AUTO = "testbor_copy_after_preview_v1";
   const K_POS = "testbor_paste_pos_v2"; // {right, bottom}, если вы перетащили кнопки; иначе — авто
@@ -656,7 +657,7 @@
           tab: { url: location.href, title: document.title }, opts });
         if (!r || !r.ok || !r.text) throw new Error((r && r.message) || "Задание не найдено. Обновите страницу (F5) и повторите.");
         els.lastCopy.value = r.text;
-        const id = (location.pathname.match(/\/builder\/[\w-]+\/(\d+)/) || [])[1] || "?";
+        const id = (location.pathname.match(/\/(?:builder\/[\w-]+|topic\/(?:remember|example))\/(\d+)/) || [])[1] || "?";
         host.dataset.copied = `${id}|${r.text.length}|${Date.now()}`;
         host.dataset.gaps = (r.gaps || []).join(", ");
         let ok = true;
