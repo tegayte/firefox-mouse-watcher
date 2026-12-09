@@ -621,11 +621,11 @@
       els.copy.disabled = true;
       els.copy.textContent = "Собираю…";
       try {
-        let opts = { format: "code" };
+        let opts = { format: "code", photos: true, ggb: false }; // по умолчанию фото и GeoGebra — заглушки
         try {
           const p = (await chrome.storage.local.get(COPY_PREFS_KEY))[COPY_PREFS_KEY];
           if (p) opts = { format: p.format === "text" ? "text" : "code", theory: !!p.theory,
-            photos: !!p.photos, ggb: !!p.ggb, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
+            photos: !p.media, ggb: !!p.media, langsOff: Array.isArray(p.langsOff) ? p.langsOff : [] };
         } catch (e) { /* настройки не обязательны */ }
         opts.preview = true; // превью — подсказка для ИИ, с кнопки на странице всегда вместе с ним
         const r = await chrome.runtime.sendMessage({ __testborInspector: true, cmd: "COPY_TASK",
@@ -637,7 +637,7 @@
         host.dataset.gaps = (r.gaps || []).join(", ");
         let ok = true;
         try { await navigator.clipboard.writeText(r.text); } catch (e) { ok = false; }
-        const ggb = r.ggbDropped && r.ggbDropped.count ? " · без GeoGebra" : "";
+        const ggb = r.ggbDropped && r.ggbDropped.count ? " · без фото и GeoGebra" : "";
         const gaps = r.gaps && r.gaps.length ? ` · ⚠ ${r.gaps.join(", ")}` : "";
         els.copy.textContent = (auto ? "✓ После превью: " : "✓ ")
           + (ok ? `скопировано (${r.text.length.toLocaleString("ru-RU")} симв.)` : "собрал, но буфер недоступен") + ggb + gaps;

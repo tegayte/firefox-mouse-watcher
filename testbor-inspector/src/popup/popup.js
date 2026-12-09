@@ -143,8 +143,7 @@ const taskEls = {
   status: document.getElementById("taskActionStatus"),
   optPreview: document.getElementById("optPreview"),
   optTheory: document.getElementById("optTheory"),
-  optPhotos: document.getElementById("optPhotos"),
-  optGgb: document.getElementById("optGgb"),
+  optMedia: document.getElementById("optMedia"),
   fmtCode: document.getElementById("fmtCode"),
   fmtText: document.getElementById("fmtText"),
   langs: document.getElementById("langOpts"),
@@ -162,7 +161,7 @@ function applyFormatUi() {
 }
 function savePrefs() {
   chrome.storage.local.set({ [PREFS_KEY]: { format: copyFormat, preview: taskEls.optPreview.checked,
-    theory: taskEls.optTheory.checked, photos: taskEls.optPhotos.checked, ggb: taskEls.optGgb.checked, langsOff, translateTo: taskEls.translate.value } }).catch(() => {});
+    theory: taskEls.optTheory.checked, media: taskEls.optMedia.checked, langsOff, translateTo: taskEls.translate.value } }).catch(() => {});
 }
 (async () => {
   try {
@@ -172,8 +171,7 @@ function savePrefs() {
       copyFormat = p.format === "text" ? "text" : "code";
       taskEls.optPreview.checked = !!p.preview;
       taskEls.optTheory.checked = !!p.theory;
-      taskEls.optPhotos.checked = !!p.photos;
-      taskEls.optGgb.checked = !!p.ggb; // по умолчанию GeoGebra не берём
+      taskEls.optMedia.checked = !!p.media; // по умолчанию фото и GeoGebra не берём — заглушки
       langsOff = Array.isArray(p.langsOff) ? p.langsOff : [];
       taskEls.translate.value = p.translateTo === "UZ" || p.translateTo === "RU" ? p.translateTo : "";
     }
@@ -182,7 +180,7 @@ function savePrefs() {
 })();
 taskEls.fmtCode.addEventListener("click", () => { copyFormat = "code"; applyFormatUi(); savePrefs(); });
 taskEls.fmtText.addEventListener("click", () => { copyFormat = "text"; applyFormatUi(); savePrefs(); });
-[taskEls.optPreview, taskEls.optTheory, taskEls.optPhotos, taskEls.optGgb, taskEls.translate].forEach((el) => el.addEventListener("change", savePrefs));
+[taskEls.optPreview, taskEls.optTheory, taskEls.optMedia, taskEls.translate].forEach((el) => el.addEventListener("change", savePrefs));
 // Галочки языков: строятся по языкам открытого задания (УЗ, РУ). Английский не показывается и не копируется.
 const LANG_NAMES = { UZ: "УЗ", RU: "РУ" };
 function renderLangs(languages) {
@@ -381,7 +379,7 @@ taskEls.copy.addEventListener("click", async (ev) => {
     const resp = await send("COPY_TASK", {
       tab: tab ? { id: tab.id, url: tab.url, title: tab.title } : null,
       opts: { format: copyFormat, preview: taskEls.optPreview.checked, theory: taskEls.optTheory.checked,
-        photos: taskEls.optPhotos.checked, ggb: taskEls.optGgb.checked, languages,
+        photos: !taskEls.optMedia.checked, ggb: taskEls.optMedia.checked, languages,
         translateTo: copyFormat === "code" ? taskEls.translate.value : "" }
     });
     if (!resp || !resp.ok) {
@@ -390,7 +388,7 @@ taskEls.copy.addEventListener("click", async (ev) => {
     }
     text = resp.text;
     gapsNote = resp.gaps && resp.gaps.length ? ` ⚠ ${resp.gaps.join(", ")}` : "";
-    if (resp.ggbDropped && resp.ggbDropped.count) gapsNote = " · без GeoGebra" + gapsNote;
+    if (resp.ggbDropped && resp.ggbDropped.count) gapsNote = " · без фото и GeoGebra" + gapsNote;
   }
   if (!(await copyText(text))) {
     taskEls.status.textContent = "Не удалось скопировать.";

@@ -368,14 +368,11 @@ export function compactTask(doc, opts = {}) {
 // Каждое поле — отдельный блок ```html (в том виде, как хранит TestBor), ответы и параметры — ```json.
 // Встроенные GeoGebra/base64 уже вырезаны в extractTask (иначе блок весил бы мегабайты).
 
-const IMG_SRC_RE = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])https?:\/\/[^"']*\2/gi;
-
-const AUDIO_SRC_RE = /(<audio\b[^>]*?\bsrc\s*=\s*)(["'])https?:\/\/[^"']*\2/gi;
+// Адреса картинок (ссылки CDN и встроенные data:…;base64) → [фото]. Аудио не трогаем: оно лёгкое и нужно.
+const IMG_SRC_RE = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])(?:https?:\/\/|data:)[^"']*\2/gi;
 
 function photoHtml(html) {
-  return String(html || "")
-    .replace(IMG_SRC_RE, (m, head, q) => `${head}${q}[фото]${q}`)
-    .replace(AUDIO_SRC_RE, (m, head, q) => `${head}${q}[аудио]${q}`);
+  return String(html || "").replace(IMG_SRC_RE, (m, head, q) => `${head}${q}[фото]${q}`);
 }
 
 function fence(lang, body) {
@@ -563,7 +560,7 @@ export function codeTask(doc, opts = {}) {
   const ggbOff = (L.join("\n").match(/<img\b[^>]*\[ggb removed\][^>]*>/g) || []).length;
   if (ggbOff) {
     L.push(`(Рисунки GeoGebra/геометрии не скопированы: ${ggbOff} шт. — вместо base64 в src / data-geometry-scene / data-xml заглушка \`[ggb removed]\`, тег <img> с размерами и остальной HTML на месте. ` +
-      "Эти теги не переводить и не трогать. Нужны сами рисунки — отметьте «+ GeoGebra» и скопируйте заново.)");
+      "Эти теги не переводить и не трогать. Нужны сами рисунки — отметьте «+ фото и GeoGebra» и скопируйте заново.)");
   }
   if (notes.geo) {
     L.push("(В рисунках `data-geometry-scene` / `src` заменены списком текстов `[geometry: …]` / `[svg texts: …]`.)");
