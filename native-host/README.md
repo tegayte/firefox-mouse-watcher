@@ -20,6 +20,10 @@ TestBor Inspector, переключатель «Tabs» → следующая в
 | `test_host.py` | Ручная проверка: шлёт `next_tab` в сокет и печатает ответ расширения. |
 | `native-host-manifest.json` | Шаблон манифеста хоста. `install.sh` подставляет в него путь к `nm_host.py` и кладёт в `~/.mozilla/native-messaging-hosts/com.local.native_tab_switcher.json`. |
 
+На Windows вместо unix-сокета хост слушает TCP `127.0.0.1:47613`, а
+регистрируется через реестр (`install-windows.ps1`, см. корневой
+[README](../README.md#windows)).
+
 ## Почему два скрипта
 
 Firefox сам запускает хост и общается с ним только через его
