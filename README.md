@@ -85,6 +85,43 @@ Mouse Jiggler в GNOME запускает и останавливает watcher.
 
 Удалить всё, кроме расширения в браузере: `./uninstall.sh`.
 
+## Windows
+
+Переключатель **Tabs** работает и на Windows (Firefox). Само расширение
+не меняется; отличается только окружение вокруг него:
+
+| | Fedora | Windows |
+|---|---|---|
+| Связь watcher → nm_host | unix-сокет `/tmp/nm_tab_switcher.sock` | TCP `127.0.0.1:47613` (только локально) |
+| Новые скриншоты Hubstaff | `inotifywait` | опрос каталога раз в секунду |
+| Каталог Hubstaff | `~/.local/share/Hubstaff` | `%APPDATA%\Hubstaff` |
+| Регистрация хоста | `~/.mozilla/native-messaging-hosts/` | реестр `HKCU\Software\Mozilla\NativeMessagingHosts\com.local.native_tab_switcher` |
+| Уведомление | `notify-send` | всплывающее уведомление в трее |
+| Запуск watcher | Mouse Jiggler (GNOME) | `start-watcher.cmd` |
+
+Установка (нужен Python 3 с python.org):
+
+1. Склонировать репозиторий и в его корне выполнить в PowerShell:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+   ```
+
+   Файлы ставятся в `%LOCALAPPDATA%\firefox-watcher\`, права
+   администратора не нужны.
+2. Перезапустить Firefox, загрузить TestBor Inspector и включить **Tabs**.
+3. Проверить: `py -3 %LOCALAPPDATA%\firefox-watcher\native-host\test_host.py`.
+4. Запустить watcher двойным кликом по
+   `%LOCALAPPDATA%\firefox-watcher\start-watcher.cmd` (остановить —
+   закрыть окно).
+
+Если watcher не находит скриншоты, указать каталог Hubstaff в переменной
+окружения `HUBSTAFF_DIR`. Порт меняется переменной `NM_TAB_SWITCHER_PORT`
+(одинаково для watcher и хоста). Лог хоста: `%TEMP%\nm_host.log`.
+Удалить: `.\uninstall-windows.ps1`.
+
+Mouse Jiggler — расширение GNOME, на Windows его нет.
+
 ## Версии
 
 Версия TestBor Inspector — в `testbor-inspector/manifests/*.json`

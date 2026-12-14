@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 
 import json
+import os
 import socket
 import sys
 import tempfile
 
 
-SOCKET_PATH = f"{tempfile.gettempdir()}/nm_tab_switcher.sock"
+IS_WINDOWS = os.name == "nt"
+SOCKET_PATH = os.path.join(tempfile.gettempdir(), "nm_tab_switcher.sock")
+TCP_ADDR = ("127.0.0.1", int(os.environ.get("NM_TAB_SWITCHER_PORT", "47613")))
+WHERE = f"{TCP_ADDR[0]}:{TCP_ADDR[1]}" if IS_WINDOWS else SOCKET_PATH
+
+
+def open_client():
+    if IS_WINDOWS:
+        return socket.socket(socket.AF_INET, socket.SOCK_STREAM), TCP_ADDR
+    return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), SOCKET_PATH
 
 
 def main():
@@ -15,9 +25,10 @@ def main():
     }
 
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock, addr = open_client()
+        with sock:
             sock.settimeout(5)
-            sock.connect(SOCKET_PATH)
+            sock.connect(addr)
 
             payload = json.dumps(command).encode("utf-8")
             sock.sendall(payload)
@@ -28,12 +39,13 @@ def main():
         print(f"Received response: {response.decode('utf-8')}")
 
     except FileNotFoundError:
-        print(f"ERROR: socket not found: {SOCKET_PATH}")
-        print("Is the watcher running?")
+        print(f"ERROR: socket not found: {WHERE}")
+        print("Is Tabs turned on in TestBor Inspector?")
         sys.exit(1)
 
     except ConnectionRefusedError:
-        print(f"ERROR: connection refused: {SOCKET_PATH}")
+        print(f"ERROR: connection refused: {WHERE}")
+        print("Is Tabs turned on in TestBor Inspector?")
         sys.exit(1)
 
     except TimeoutError:

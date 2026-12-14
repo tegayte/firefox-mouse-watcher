@@ -23,17 +23,51 @@ from pathlib import Path
 
 HOME = Path.home()
 
+IS_WINDOWS = os.name == "nt"
+
+
+def _hubstaff_root():
+    """
+    Каталог Hubstaff.
+
+    Linux:   ~/.local/share/Hubstaff
+    Windows: %APPDATA%\\Hubstaff
+    Переопределить можно переменной окружения HUBSTAFF_DIR.
+    """
+
+    override = os.environ.get("HUBSTAFF_DIR")
+
+    if override:
+        return Path(override).expanduser()
+
+    if IS_WINDOWS:
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else HOME / "AppData/Roaming"
+        return base / "Hubstaff"
+
+    return HOME / ".local/share/Hubstaff"
+
+
+def _events_dir():
+    if IS_WINDOWS:
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) if local else HOME / "AppData/Local"
+        return base / "hubstaff-watcher"
+
+    return HOME / ".local/share/hubstaff-watcher"
+
+
+HUBSTAFF_ROOT = _hubstaff_root()
+
 HUBSTAFF_DATA = (
-    HOME / ".local/share/Hubstaff/data/hubstaff.com"
+    HUBSTAFF_ROOT / "data/hubstaff.com"
 )
 
 HUBSTAFF_LOG = (
-    HOME / ".local/share/Hubstaff/logs/audit.log"
+    HUBSTAFF_ROOT / "logs/audit.log"
 )
 
-EVENTS_DIR = (
-    HOME / ".local/share/hubstaff-watcher"
-)
+EVENTS_DIR = _events_dir()
 
 EVENTS_FILE = EVENTS_DIR / "events.jsonl"
 
@@ -41,10 +75,19 @@ EVENTS_FILE = EVENTS_DIR / "events.jsonl"
 # FIREFOX
 # ============================================================
 
+# Linux: unix-сокет nm_host.py. Windows: TCP на 127.0.0.1 (см. nm_host.py).
 FIREFOX_SOCKET = os.path.join(
     tempfile.gettempdir(),
     "nm_tab_switcher.sock",
 )
+
+FIREFOX_TCP = (
+    "127.0.0.1",
+    int(os.environ.get("NM_TAB_SWITCHER_PORT", "47613")),
+)
+
+# Windows: inotifywait нет, каталог скриншотов опрашивается раз в N секунд.
+POLL_INTERVAL_SEC = 1.0
 
 
 
@@ -140,10 +183,21 @@ def discover_screens_dir():
     if HUBSTAFF_DATA.exists():
         candidates = list(HUBSTAFF_DATA.glob("*/screens"))
 
+    if not candidates and HUBSTAFF_ROOT.exists():
+        # Запасной вариант (например, другая раскладка на Windows):
+        # любой каталог screens внутри Hubstaff.
+        candidates = [
+            p for p in HUBSTAFF_ROOT.rglob("screens")
+            if p.is_dir()
+        ]
+
     if not candidates:
         raise RuntimeError(
             "Не найден каталог Hubstaff screenshots.\n"
-            f"Искал: {HUBSTAFF_DATA}/*/screens"
+            f"Искал: {HUBSTAFF_DATA}/*/screens и "
+            f"{HUBSTAFF_ROOT}/**/screens\n"
+            "Если Hubstaff лежит в другом месте, укажи его "
+            "в переменной окружения HUBSTAFF_DIR."
         )
 
     # Prefer the directory modified most recently.
@@ -610,6 +664,12 @@ def send_notification(ts: float, events: list):
             f"{low_str}–{high_str}"
         )
 
+    if IS_WINDOWS:
+        notify_windows("📸 Hubstaff Screenshot", body)
+        print(body)
+        print("-" * 40)
+        return
+
     try:
         subprocess.run(
             [
@@ -630,6 +690,50 @@ def send_notification(ts: float, events: list):
 
     print(body)
     print("-" * 40)
+
+
+# Всплывающее уведомление в трее Windows через PowerShell, без
+# дополнительных модулей. Текст передаётся через переменные окружения,
+# чтобы не экранировать его внутри скрипта.
+_WINDOWS_NOTIFY_PS = r"""
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$n = New-Object System.Windows.Forms.NotifyIcon
+$n.Icon = [System.Drawing.SystemIcons]::Information
+$n.BalloonTipTitle = $env:HW_TITLE
+$n.BalloonTipText = $env:HW_BODY
+$n.Visible = $true
+$n.ShowBalloonTip(10000)
+Start-Sleep -Seconds 10
+$n.Dispose()
+"""
+
+
+def notify_windows(title: str, body: str):
+    env = dict(os.environ)
+    env["HW_TITLE"] = title
+    # Лимит текста всплывающего уведомления — 255 символов.
+    env["HW_BODY"] = body[:250]
+
+    try:
+        subprocess.Popen(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                _WINDOWS_NOTIFY_PS,
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(
+                subprocess, "CREATE_NO_WINDOW", 0
+            ),
+        )
+    except OSError as exc:
+        print(f"[!] уведомление не показано: {exc}")
 
 
 # ============================================================
@@ -1094,7 +1198,7 @@ def send_firefox_command():
         "command": "next_tab",
     }
 
-    if not os.path.exists(FIREFOX_SOCKET):
+    if not IS_WINDOWS and not os.path.exists(FIREFOX_SOCKET):
         print(
             f"[firefox] socket not found: "
             f"{FIREFOX_SOCKET}"
@@ -1108,13 +1212,23 @@ def send_firefox_command():
         return False
 
     try:
-        with socket.socket(
-            socket.AF_UNIX,
-            socket.SOCK_STREAM,
-        ) as client:
+        if IS_WINDOWS:
+            client = socket.socket(
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+            )
+            address = FIREFOX_TCP
+        else:
+            client = socket.socket(
+                socket.AF_UNIX,
+                socket.SOCK_STREAM,
+            )
+            address = FIREFOX_SOCKET
+
+        with client:
 
             client.settimeout(5)
-            client.connect(FIREFOX_SOCKET)
+            client.connect(address)
 
             client.sendall(
                 json.dumps(command).encode("utf-8")
@@ -1157,7 +1271,8 @@ def send_firefox_command():
         FileNotFoundError,
     ):
         print(
-            "[firefox] native host socket unavailable"
+            "[firefox] native host socket unavailable; "
+            "Tabs в TestBor Inspector выключен?"
         )
 
         return False
@@ -1246,6 +1361,12 @@ def watch_loop(
     audit_state=None,
     stop_event=None,
 ):
+    if IS_WINDOWS:
+        return poll_loop(
+            audit_state=audit_state,
+            stop_event=stop_event,
+        )
+
     if shutil.which("inotifywait") is None:
         raise RuntimeError(
             "inotifywait не найден.\n"
@@ -1350,6 +1471,104 @@ def watch_loop(
             proc.kill()
 
 
+def poll_loop(
+    audit_state=None,
+    stop_event=None,
+):
+    """
+    Замена inotifywait для Windows: раз в POLL_INTERVAL_SEC смотрит
+    список файлов в каталоге скриншотов.
+
+    Аналог CLOSE_WRITE: новый файл считается готовым, когда его размер
+    больше нуля и не изменился между двумя опросами подряд.
+    Файлы, которые уже были в каталоге при старте, пропускаются.
+    """
+
+    if stop_event is None:
+        stop_event = threading.Event()
+
+    screens_dir = discover_screens_dir()
+
+    print(
+        f"[watcher] слежу за: {screens_dir}"
+    )
+
+    print(
+        "[watcher] опрашиваю каталог каждые "
+        f"{POLL_INTERVAL_SEC:g} с "
+        "(*.jpg, кроме *-thumb.jpg)..."
+    )
+
+    def list_dir():
+        try:
+            with os.scandir(screens_dir) as it:
+                return {
+                    entry.name: entry.stat().st_size
+                    for entry in it
+                    if entry.is_file()
+                }
+        except OSError as exc:
+            print(
+                f"[watcher] не могу прочитать каталог: {exc}",
+                file=sys.stderr,
+            )
+            return None
+
+    seen = set(list_dir() or {})
+    # новые файлы, которые ещё дописываются: имя -> прошлый размер
+    pending = {}
+
+    try:
+
+        while not stop_event.wait(POLL_INTERVAL_SEC):
+
+            current = list_dir()
+
+            if current is None:
+                continue
+
+            for name, size in current.items():
+
+                if name in seen:
+                    continue
+
+                if not is_primary_screenshot(name):
+                    seen.add(name)
+                    print(
+                        f"[watcher] игнорирую: {name}"
+                    )
+                    continue
+
+                previous = pending.get(name)
+
+                if (
+                    previous is None
+                    or size == 0
+                    or size != previous
+                ):
+                    pending[name] = size
+                    continue
+
+                seen.add(name)
+                pending.pop(name, None)
+
+                handle_detection(
+                    name,
+                    audit_state=audit_state,
+                )
+
+            # удалённые файлы больше не держим в памяти
+            seen &= set(current)
+            pending = {
+                name: size
+                for name, size in pending.items()
+                if name in current
+            }
+
+    except KeyboardInterrupt:
+        pass
+
+
 # ============================================================
 # MANUAL EVENT
 # ============================================================
@@ -1421,6 +1640,14 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if IS_WINDOWS:
+        # Консоль/лог Windows может быть не в UTF-8: не падать на «→» и эмодзи.
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(errors="replace")
+            except (AttributeError, ValueError):
+                pass
 
     ensure_dirs()
 

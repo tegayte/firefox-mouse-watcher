@@ -27,7 +27,13 @@ import sys
 import tempfile
 import threading
 
+IS_WINDOWS = os.name == "nt"
+
+# Linux/macOS: unix-сокет в /tmp. Windows: у CPython там нет AF_UNIX,
+# поэтому слушаем TCP только на 127.0.0.1 (снаружи машины недоступно).
 SOCKET_PATH = os.path.join(tempfile.gettempdir(), "nm_tab_switcher.sock")
+TCP_HOST = "127.0.0.1"
+TCP_PORT = int(os.environ.get("NM_TAB_SWITCHER_PORT", "47613"))
 LOG_PATH = os.path.join(tempfile.gettempdir(), "nm_host.log")
 
 logging.basicConfig(
@@ -72,6 +78,8 @@ def send_message(message_dict):
 
 
 def cleanup_socket():
+    if IS_WINDOWS:
+        return
     try:
         if os.path.exists(SOCKET_PATH):
             os.remove(SOCKET_PATH)
@@ -147,14 +155,34 @@ def handle_socket_client(conn):
         conn.close()
 
 
-def socket_server_loop():
-    cleanup_socket()
-
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(SOCKET_PATH)
-    os.chmod(SOCKET_PATH, 0o600)
+def make_server_socket():
+    if IS_WINDOWS:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Не дать другому процессу занять тот же порт поверх нас.
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        server.bind((TCP_HOST, TCP_PORT))
+        where = f"{TCP_HOST}:{TCP_PORT}"
+    else:
+        cleanup_socket()
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(SOCKET_PATH)
+        os.chmod(SOCKET_PATH, 0o600)
+        where = SOCKET_PATH
     server.listen(5)
-    logging.info("Listening for test_host.py connections on %s", SOCKET_PATH)
+    logging.info("Listening for watcher/test_host.py connections on %s", where)
+    return server
+
+
+def socket_server_loop():
+    try:
+        server = make_server_socket()
+    except OSError:
+        # Например, порт занят вторым экземпляром хоста. Без сокета хост
+        # всё равно живёт, пока Firefox держит соединение, но команд не получит.
+        logging.exception("Failed to open command socket.")
+        threading.Event().wait()
+        return
 
     while True:
         try:
